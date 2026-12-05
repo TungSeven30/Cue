@@ -12,7 +12,7 @@ enum TranslationProvider: Equatable, Sendable {
     case local
     /// OpenRouter's multi-provider gateway. Selected by the "openrouter/"
     /// model-name prefix; the rest of the name is the catalog id
-    /// (e.g. openrouter/qwen/qwen3.8-max).
+    /// (e.g. openrouter/qwen/qwen4-max).
     case openRouter
     /// GroqCloud's OpenAI-compatible inference API. Selected by the "groq/"
     /// model-name prefix (e.g. groq/openai/gpt-oss-120b).
@@ -751,7 +751,7 @@ struct TranslationService: Sendable {
             if provider == .openRouter {
                 url = URL(string: "https://openrouter.ai/api/v1/chat/completions")!
                 prefix = "openrouter/"
-                example = "openrouter/qwen/qwen3.8-max"
+                example = "openrouter/qwen/qwen4-max"
                 extraHeaders = [
                     // Attribution headers OpenRouter asks apps to send;
                     // optional but they identify traffic in the dashboard.

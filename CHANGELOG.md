@@ -3,6 +3,18 @@
 Notable changes per release. `script/release.sh <version>` requires a section
 here for the version being released and uses it as the GitHub release notes.
 
+## Unreleased
+
+- **Refreshed AI provider model presets in Settings (macOS and Windows).**
+  OpenAI: GPT-6.2 Astra, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna. Anthropic:
+  Claude Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5. Google: Gemini 4 Carbon,
+  Neon, Hydrogen, Gemini 3.8 Flash, Gemini 3.5 Flash-Lite (removing deprecated
+  Gemini 4 Argon). Groq: GPT-OSS 120B, GPT-OSS 20B, Qwen 3.8 27B. Cerebras:
+  GPT-OSS 120B, Qwen 3.8 27B (replacing public-retired Gemma 4 31B). OpenRouter:
+  Qwen 4 Max, Qwen 4 35B A3B, Qwen 3.8 Flash (replacing retired Qwen 3.8 Max).
+  Fresh installs default to GPT-6.2 Sol; existing saved model selections remain
+  unchanged.
+
 ## 2.9.1 — 2026-10-30
 
 - **Current cloud models in the model picker.** OpenAI: GPT-6 Astra, GPT-6.1

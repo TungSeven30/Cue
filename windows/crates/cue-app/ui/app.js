@@ -19,7 +19,33 @@ const LANGUAGES = [
 ];
 const TARGETS = ["English", "Vietnamese", "Japanese", "Chinese", "Korean", "Spanish", "French", "German",
   "Portuguese", "Brazilian Portuguese", "Italian", "Russian", "Thai", "Indonesian", "Arabic", "Hindi"];
-const MODELS = ["gpt-6.1-sol", "claude-sonnet-5", "gemini-3-flash", "openrouter/", "groq/", "cerebras/", "local/"];
+const MODELS = [
+  "gpt-6.2-astra",
+  "gpt-6.2-sol",
+  "gpt-6.1-terra",
+  "gpt-6-luna",
+  "claude-fable-5-2",
+  "claude-opus-5-5",
+  "claude-sonnet-5-5",
+  "claude-haiku-5-5",
+  "gemini-4-carbon",
+  "gemini-4-neon",
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+  "groq/openai/gpt-oss-120b",
+  "groq/openai/gpt-oss-20b",
+  "groq/qwen/qwen3.8-27b",
+  "cerebras/gpt-oss-120b",
+  "cerebras/qwen-3.8-27b",
+  "openrouter/qwen/qwen4-max",
+  "openrouter/qwen/qwen4-35b-a3b",
+  "openrouter/qwen/qwen3.8-flash",
+  "openrouter/",
+  "groq/",
+  "cerebras/",
+  "local/",
+];
 
 const state = {
   jobs: new Map(),      // id -> summary

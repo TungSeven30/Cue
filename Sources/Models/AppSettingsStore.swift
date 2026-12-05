@@ -349,26 +349,28 @@ enum AppSettingPresets {
     // is inferred from the model name; each provider uses its own API key
     // from Settings.
     static let translationModels: [SettingsPreset] = [
-        SettingsPreset(label: "GPT-6 Astra", value: "gpt-6-astra"),
-        SettingsPreset(label: "GPT-6.1 Sol", value: "gpt-6.1-sol"),
+        SettingsPreset(label: "GPT-6.2 Astra", value: "gpt-6.2-astra"),
+        SettingsPreset(label: "GPT-6.2 Sol", value: "gpt-6.2-sol"),
         SettingsPreset(label: "GPT-6.1 Terra", value: "gpt-6.1-terra"),
         SettingsPreset(label: "GPT-6 Luna", value: "gpt-6-luna"),
-        SettingsPreset(label: "Claude Fable 5.1", value: "claude-fable-5-1"),
+        SettingsPreset(label: "Claude Fable 5.2", value: "claude-fable-5-2"),
         SettingsPreset(label: "Claude Opus 5.5", value: "claude-opus-5-5"),
         SettingsPreset(label: "Claude Sonnet 5.5", value: "claude-sonnet-5-5"),
         SettingsPreset(label: "Claude Haiku 5.5", value: "claude-haiku-5-5"),
-        SettingsPreset(label: "Gemini 4 Argon", value: "gemini-4-argon"),
+        SettingsPreset(label: "Gemini 4 Carbon", value: "gemini-4-carbon"),
+        SettingsPreset(label: "Gemini 4 Neon", value: "gemini-4-neon"),
+        SettingsPreset(label: "Gemini 4 Hydrogen", value: "gemini-4-hydrogen"),
         SettingsPreset(label: "Gemini 3.8 Flash", value: "gemini-3.8-flash"),
         SettingsPreset(label: "Gemini 3.5 Flash-Lite", value: "gemini-3.5-flash-lite"),
         SettingsPreset(label: "Groq: GPT-OSS 120B", value: "groq/openai/gpt-oss-120b"),
         SettingsPreset(label: "Groq: GPT-OSS 20B", value: "groq/openai/gpt-oss-20b"),
         SettingsPreset(label: "Groq: Qwen 3.8 27B", value: "groq/qwen/qwen3.8-27b"),
         SettingsPreset(label: "Cerebras: GPT-OSS 120B", value: "cerebras/gpt-oss-120b"),
-        SettingsPreset(label: "Cerebras: Gemma 4 31B", value: "cerebras/gemma-4-31b"),
+        SettingsPreset(label: "Cerebras: Qwen 3.8 27B", value: "cerebras/qwen-3.8-27b"),
         SettingsPreset(label: "Local server (LM Studio / Ollama)", value: "local/"),
-        SettingsPreset(label: "OpenRouter: Qwen 3.8 Max", value: "openrouter/qwen/qwen3.8-max"),
+        SettingsPreset(label: "OpenRouter: Qwen 4 Max", value: "openrouter/qwen/qwen4-max"),
+        SettingsPreset(label: "OpenRouter: Qwen 4 35B A3B", value: "openrouter/qwen/qwen4-35b-a3b"),
         SettingsPreset(label: "OpenRouter: Qwen 3.8 Flash", value: "openrouter/qwen/qwen3.8-flash"),
-        SettingsPreset(label: "OpenRouter: Qwen 3.7 Flash", value: "openrouter/qwen/qwen3.7-flash"),
     ]
 
     static let summaryModels: [SettingsPreset] =
@@ -550,7 +552,7 @@ final class AppSettingsStore: ObservableObject {
         transcriptionQualityPreset = TranscriptionQualityPreset(rawValue: defaults.string(forKey: "transcriptionQualityPreset") ?? "") ?? .balanced
         sourceLanguage = defaults.string(forKey: "sourceLanguage") ?? "auto"
         qwenContext = defaults.string(forKey: "qwenContext") ?? ""
-        openAIModel = defaults.string(forKey: "openAIModel") ?? "gpt-6.1-sol"
+        openAIModel = defaults.string(forKey: "openAIModel") ?? "gpt-6.2-sol"
         localTranslationEndpoint = defaults.string(forKey: "localTranslationEndpoint") ?? Self.defaultLocalTranslationEndpoint
         translationSourceLanguage = defaults.string(forKey: "translationSourceLanguage") ?? "auto"
         translationTargetLanguage = defaults.string(forKey: "translationTargetLanguage") ?? "English"

@@ -15,7 +15,7 @@ pub const DEFAULT_PROMPT: &str = "You are a professional subtitle translator. Tr
 Preserve meaning, tone, names, numbers, and cultural context. Keep each subtitle concise, readable, and aligned to the original timing.
 Do not add explanations, notes, censorship, markdown, or extra segments.";
 
-pub const DEFAULT_MODEL: &str = "gpt-6.1-sol";
+pub const DEFAULT_MODEL: &str = "gpt-6.2-sol";
 pub const DEFAULT_LOCAL_ENDPOINT: &str = "http://localhost:1234/v1";
 
 /// One outgoing call, independent of the HTTP library.

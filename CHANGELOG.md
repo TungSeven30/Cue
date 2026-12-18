@@ -3,6 +3,15 @@
 Notable changes per release. `script/release.sh <version>` requires a section
 here for the version being released and uses it as the GitHub release notes.
 
+## Unreleased
+
+- **Newest cloud models in the model picker.** OpenAI: GPT-6.2 Astra and
+  GPT-6.2 Sol replace GPT-6 Astra and GPT-6.1 Sol. Anthropic: Claude Fable 5.2
+  replaces Fable 5.1. Google: Gemini 4 Carbon, Neon and Hydrogen replace
+  Gemini 4 Argon and Gemini 3.8 Flash. OpenRouter: Qwen 4 Max replaces Qwen 3.8
+  Max. New installs default to GPT-6.2 Sol, on Mac and Windows. A model you
+  already picked stays selected.
+
 ## 2.9.1 — 2026-10-30
 
 - **Current cloud models in the model picker.** OpenAI: GPT-6 Astra, GPT-6.1

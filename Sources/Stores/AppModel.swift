@@ -112,6 +112,9 @@ final class AppModel: ObservableObject {
     /// Cue count of the last failed film bible build per job, so a provider
     /// that rejects the request is not asked again on every streamed pass.
     private var filmBibleFailedAt: [UUID: FilmBibleFailure] = [:]
+    /// Jobs whose listening pass failed this run; they keep the text-only
+    /// bible instead of uploading the audio again on every pass.
+    private var filmBibleListeningFailed: Set<UUID> = []
 
     /// A failed bible build: how many cues it saw, and whether the transcript
     /// was finished, so a failure on a streamed batch still lets the final
@@ -2200,6 +2203,7 @@ final class AppModel: ObservableObject {
         // The bible and any earlier failure described the previous transcript.
         jobs[index].filmBible = nil
         filmBibleFailedAt[jobID] = nil
+        filmBibleListeningFailed.remove(jobID)
         if canResumeTranscription {
             jobs[index].translatedSegments = []
             // Keep partialTranslatedSegments so progressive translation can resume.
@@ -2541,6 +2545,7 @@ final class AppModel: ObservableObject {
         translationJobID = jobID
         updateProcessingActivity()
         filmBibleFailedAt[jobID] = nil
+        filmBibleListeningFailed.remove(jobID)
         translationTask = Task { [self] in
             do {
                 let credentials = makeCredentials(for: resolved.openAIModel)
@@ -3348,7 +3353,16 @@ final class AppModel: ObservableObject {
     /// bible is rebuilt only when the transcript has quadrupled, and once
     /// more when transcription has finished; otherwise every pass would pay
     /// for a whole-transcript request.
-    nonisolated static func filmBibleNeedsRebuild(_ bible: FilmBible, cueCount: Int, transcriptComplete: Bool) -> Bool {
+    /// A finished transcript with the audio available also rebuilds a bible
+    /// that has not listened yet: streaming passes build text-only bibles,
+    /// and the listening pass waits for the whole transcript.
+    nonisolated static func filmBibleNeedsRebuild(
+        _ bible: FilmBible,
+        cueCount: Int,
+        transcriptComplete: Bool,
+        canListen: Bool = false
+    ) -> Bool {
+        if transcriptComplete, canListen, !bible.listened { return true }
         if bible.covers(cueCount: cueCount, targetLanguage: bible.targetLanguage) { return false }
         return transcriptComplete || cueCount >= bible.sourceCueCount * 4
     }
@@ -3367,9 +3381,21 @@ final class AppModel: ObservableObject {
         guard resolved.useFilmBible, segments.count >= FilmBible.minimumCues else { return nil }
         let trimmedTarget = resolved.translationTargetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetLanguage = trimmedTarget.isEmpty ? "English" : trimmedTarget
-        let stored = job(withID: jobID)?.filmBible
-        let existing = stored.flatMap { FilmBible.sameLanguage($0.targetLanguage, targetLanguage) ? $0 : nil }
-        if let existing, !Self.filmBibleNeedsRebuild(existing, cueCount: segments.count, transcriptComplete: transcriptComplete) {
+        let currentJob = job(withID: jobID)
+        let existing = currentJob?.filmBible.flatMap { FilmBible.sameLanguage($0.targetLanguage, targetLanguage) ? $0 : nil }
+        let googleKey = settings.translationAPIKey(for: .google)
+        var listeningAudio: URL?
+        if transcriptComplete, resolved.filmBibleListens, !googleKey.isEmpty, !filmBibleListeningFailed.contains(jobID), let currentJob {
+            listeningAudio = FilmBibleAudio.cachedAudio(for: currentJob.sourceURL)
+        }
+        if let existing,
+            !Self.filmBibleNeedsRebuild(
+                existing,
+                cueCount: segments.count,
+                transcriptComplete: transcriptComplete,
+                canListen: listeningAudio != nil
+            )
+        {
             return existing
         }
         if let inFlight = filmBibleTasks[jobID] {
@@ -3382,14 +3408,50 @@ final class AppModel: ObservableObject {
             }
         }
 
-        appendLog("Building the film bible from \(segments.count) cues with \(resolved.openAIModel).", to: jobID)
+        if listeningAudio != nil {
+            appendLog(
+                "Building the film bible from \(segments.count) cues and the audio track with \(FilmBible.listeningModel). The audio is uploaded to Google and deleted afterwards.",
+                to: jobID
+            )
+        } else {
+            appendLog("Building the film bible from \(segments.count) cues with \(resolved.openAIModel).", to: jobID)
+        }
         let sourceLanguage = TranslationService.translationSourceLanguage(
             translationSetting: resolved.translationSourceLanguage,
             transcriptionSetting: resolved.sourceLanguage
         )
         let service = translationService
         let model = resolved.openAIModel
+        let audio = listeningAudio
+        let cueCount = segments.count
         let task = Task { [weak self] () -> FilmBible? in
+            if let audio {
+                do {
+                    let bible = try await service.buildListeningFilmBible(
+                        segments: segments,
+                        audioURL: audio,
+                        sourceLanguage: sourceLanguage,
+                        targetLanguage: targetLanguage,
+                        apiKey: googleKey
+                    )
+                    if !bible.isEmpty {
+                        self?.storeFilmBible(bible, for: jobID)
+                        return bible
+                    }
+                    self?.filmBibleListeningFailed.insert(jobID)
+                    self?.appendLog("Listening pass came back empty. Using the transcript alone.", to: jobID)
+                } catch is CancellationError {
+                    return nil
+                } catch let error as URLError where error.code == .cancelled {
+                    return nil
+                } catch {
+                    self?.filmBibleListeningFailed.insert(jobID)
+                    self?.appendLog("Listening pass skipped: \(error.localizedDescription) Using the transcript alone.", to: jobID)
+                    if let existing, existing.covers(cueCount: cueCount, targetLanguage: targetLanguage) {
+                        return existing
+                    }
+                }
+            }
             do {
                 let bible = try await service.buildFilmBible(
                     segments: segments,
@@ -3433,8 +3495,9 @@ final class AppModel: ObservableObject {
         filmBibleFailedAt[jobID] = nil
         updateJob(jobID, debouncePersist: true) { job in
             job.filmBible = bible
+            let heard = bible.listened ? " Built from the transcript and the audio." : ""
             job.log +=
-                "Film bible ready: \(bible.characters.count) character(s), \(bible.addressPairs.count) form(s) of address, \(bible.terms.count) term(s).\n"
+                "Film bible ready: \(bible.characters.count) character(s), \(bible.addressPairs.count) form(s) of address, \(bible.terms.count) term(s).\(heard)\n"
         }
     }
 

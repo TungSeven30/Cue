@@ -236,11 +236,16 @@ struct TranslateSettingsPane: View {
                     .help(
                         "Before translating, read the whole transcript once to list characters, how each pair addresses one another, and recurring terms, then give that to every chunk."
                     )
+                Toggle("Film bible listens to the audio", isOn: $settings.filmBibleListens)
+                    .disabled(!settings.useFilmBible)
+                    .help(
+                        "With a Google API key, Gemini also hears the film's audio once the transcript is finished, so voices settle who is speaking, their gender and age, and how close they are. The audio is uploaded to Google and deleted afterwards."
+                    )
             } header: {
                 SettingsSectionHeader("Batching")
             } footer: {
                 SettingsFootnote(
-                    "Subtitles are translated in chunks. Faster uses larger chunks; Safer uses smaller ones. More parallel chunks finish sooner but send more requests at once. Film bible adds one request per film so every chunk knows who is talking to whom."
+                    "Subtitles are translated in chunks. Faster uses larger chunks; Safer uses smaller ones. More parallel chunks finish sooner but send more requests at once. Film bible adds one request per film so every chunk knows who is talking to whom. Listening needs a Google API key and adds one \(FilmBible.listeningModel) request per film, about 230,000 audio tokens for two hours."
                 )
             }
 

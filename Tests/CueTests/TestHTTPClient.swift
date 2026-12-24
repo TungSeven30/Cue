@@ -20,6 +20,8 @@ actor RecordingHTTPClient: HTTPClient {
     struct StubResponse: Sendable {
         let data: Data
         let statusCode: Int
+        /// Extra response headers, on top of Content-Type.
+        var headers: [String: String] = [:]
     }
 
     private var responses: [StubResponse]
@@ -39,7 +41,7 @@ actor RecordingHTTPClient: HTTPClient {
             url: request.url!,
             statusCode: stub.statusCode,
             httpVersion: "HTTP/1.1",
-            headerFields: ["Content-Type": "application/json"]
+            headerFields: stub.headers.merging(["Content-Type": "application/json"]) { current, _ in current }
         )!
         return (stub.data, response)
     }

@@ -55,7 +55,8 @@ struct FilmBibleView: View {
         let characters = bible.characters.count == 1 ? "1 character" : "\(bible.characters.count) characters"
         let pairs = bible.addressPairs.count == 1 ? "1 form of address" : "\(bible.addressPairs.count) forms of address"
         let terms = bible.terms.count == 1 ? "1 term" : "\(bible.terms.count) terms"
-        return "Film bible: \(characters), \(pairs), \(terms)"
+        let heard = bible.listened ? " · heard the audio" : ""
+        return "Film bible: \(characters), \(pairs), \(terms)\(heard)"
     }
 
     static func characterRow(_ character: FilmBible.Character) -> String {

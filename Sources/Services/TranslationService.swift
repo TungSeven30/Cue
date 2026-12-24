@@ -101,6 +101,13 @@ private struct TranslationContextPair: Sendable {
 private struct ChunkGuidance: Sendable {
     let filmBible: String?
     let lookAhead: [String]
+
+    /// Guidance for the first half of a split chunk: its look-ahead starts
+    /// with the second half, which is what follows it now.
+    func firstHalf(followedBy secondHalf: [TranscriptionSegment]) -> ChunkGuidance {
+        let following = secondHalf.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return ChunkGuidance(filmBible: filmBible, lookAhead: Array((following + lookAhead).prefix(6)))
+    }
 }
 
 private struct TranslationChunkResult {
@@ -401,6 +408,7 @@ struct TranslationService: Sendable {
         // than failing the whole run over one bad response.
         if segments.count >= 2, let error = lastError, Self.isSplittable(error) {
             let midpoint = segments.count / 2
+            let firstGuidance = guidance.firstHalf(followedBy: Array(segments[midpoint...]))
             let firstHalf = try await translateChunkWithRetry(
                 Array(segments[..<midpoint]),
                 chunkNumber: chunkNumber,
@@ -413,7 +421,7 @@ struct TranslationService: Sendable {
                 provider: provider,
                 localEndpoint: localEndpoint,
                 context: context,
-                guidance: guidance
+                guidance: firstGuidance
             )
             let secondHalf = try await translateChunkWithRetry(
                 Array(segments[midpoint...]),

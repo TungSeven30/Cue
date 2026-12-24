@@ -111,10 +111,18 @@ final class AppModel: ObservableObject {
     private var filmBibleTasks: [UUID: Task<FilmBible?, Never>] = [:]
     /// Cue count of the last failed film bible build per job, so a provider
     /// that rejects the request is not asked again on every streamed pass.
-    private var filmBibleFailedAt: [UUID: Int] = [:]
+    private var filmBibleFailedAt: [UUID: FilmBibleFailure] = [:]
     /// Jobs whose listening pass failed this run; they keep the text-only
     /// bible instead of uploading the audio again on every pass.
     private var filmBibleListeningFailed: Set<UUID> = []
+
+    /// A failed bible build: how many cues it saw, and whether the transcript
+    /// was finished, so a failure on a streamed batch still lets the final
+    /// pass retry once.
+    private struct FilmBibleFailure {
+        let cueCount: Int
+        let transcriptComplete: Bool
+    }
     private let watchLedger: WatchFolderLedger
     private lazy var watchCoordinator = WatchFolderCoordinator(
         makeService: { [weak self] id in
@@ -2192,6 +2200,10 @@ final class AppModel: ObservableObject {
         )
         // The translation is cleared below, so its baseline goes with it.
         jobs[index].machineTranslatedSegments = nil
+        // The bible and any earlier failure described the previous transcript.
+        jobs[index].filmBible = nil
+        filmBibleFailedAt[jobID] = nil
+        filmBibleListeningFailed.remove(jobID)
         if canResumeTranscription {
             jobs[index].translatedSegments = []
             // Keep partialTranslatedSegments so progressive translation can resume.
@@ -2252,7 +2264,8 @@ final class AppModel: ObservableObject {
                 overlapAllowed: overlapAllowed,
                 translate: { [weak self] segments, existing, onPartial in
                     guard let self else { throw CancellationError() }
-                    let transcriptComplete = self.job(withID: jobID)?.transcriptSegments.isEmpty == false
+                    let current = self.job(withID: jobID)
+                    let transcriptComplete = current.map { Self.transcriptIsComplete($0, passCueCount: segments.count) } ?? false
                     let bible = await self.filmBible(
                         for: jobID,
                         segments: segments,
@@ -3327,6 +3340,14 @@ final class AppModel: ObservableObject {
 
     // MARK: - Film bible
 
+    /// Whether a translation pass over `passCueCount` cues sees the finished
+    /// transcript. Not just "has a transcript": a re-transcription keeps the
+    /// old one until it finishes, and a streamed pass can still be queued
+    /// with a partial batch after the final transcript lands.
+    nonisolated static func transcriptIsComplete(_ job: TranscriptionJob, passCueCount: Int) -> Bool {
+        job.status != .transcribing && !job.transcriptSegments.isEmpty && job.transcriptSegments.count == passCueCount
+    }
+
     /// Whether a stored bible must be rebuilt for a pass over `cueCount`
     /// cues. During streaming the transcript grows a batch at a time, so a
     /// bible is rebuilt only when the transcript has quadrupled, and once
@@ -3381,8 +3402,8 @@ final class AppModel: ObservableObject {
             return await inFlight.value ?? existing
         }
         if let failed = filmBibleFailedAt[jobID] {
-            let retryForFinalTranscript = transcriptComplete && failed < segments.count
-            if !retryForFinalTranscript && segments.count < failed * 4 {
+            let retryForFinalTranscript = transcriptComplete && !failed.transcriptComplete
+            if !retryForFinalTranscript && segments.count < failed.cueCount * 4 {
                 return existing
             }
         }
@@ -3413,9 +3434,15 @@ final class AppModel: ObservableObject {
                         targetLanguage: targetLanguage,
                         apiKey: googleKey
                     )
-                    self?.storeFilmBible(bible, for: jobID)
-                    return bible
+                    if !bible.isEmpty {
+                        self?.storeFilmBible(bible, for: jobID)
+                        return bible
+                    }
+                    self?.filmBibleListeningFailed.insert(jobID)
+                    self?.appendLog("Listening pass came back empty. Using the transcript alone.", to: jobID)
                 } catch is CancellationError {
+                    return nil
+                } catch let error as URLError where error.code == .cancelled {
                     return nil
                 } catch {
                     self?.filmBibleListeningFailed.insert(jobID)
@@ -3433,17 +3460,34 @@ final class AppModel: ObservableObject {
                     model: model,
                     credentials: credentials
                 )
+                guard !bible.isEmpty else {
+                    // Not stored: an empty brief would be reused while it
+                    // "covers" the transcript and block a useful rebuild.
+                    self?.filmBibleFailedAt[jobID] = FilmBibleFailure(cueCount: segments.count, transcriptComplete: transcriptComplete)
+                    self?.appendLog("Film bible came back empty. Translating without it.", to: jobID)
+                    return nil
+                }
                 self?.storeFilmBible(bible, for: jobID)
                 return bible
+            } catch is CancellationError {
+                return nil
+            } catch let error as URLError where error.code == .cancelled {
+                return nil
             } catch {
-                self?.filmBibleFailedAt[jobID] = segments.count
+                self?.filmBibleFailedAt[jobID] = FilmBibleFailure(cueCount: segments.count, transcriptComplete: transcriptComplete)
                 self?.appendLog("Film bible skipped: \(error.localizedDescription) Translating without it.", to: jobID)
                 return nil
             }
         }
         filmBibleTasks[jobID] = task
-        let built = await task.value
-        filmBibleTasks[jobID] = nil
+        // Stop cancels the translation task; pass that on so the bible
+        // request is torn down too instead of holding Stop until it returns.
+        let built = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if filmBibleTasks[jobID] == task { filmBibleTasks[jobID] = nil }
         return built ?? existing
     }
 

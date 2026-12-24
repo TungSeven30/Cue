@@ -145,6 +145,26 @@ import Testing
         #expect(snapshot.useFilmBible)
     }
 
+    @Test @MainActor func onlyAFinishedTranscriptOfTheSameLengthCountsAsComplete() throws {
+        let suiteName = "film-bible-complete-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettingsStore(defaults: defaults, readSecret: { _ in nil }, writeSecret: { _, _ in true })
+        var job = TranscriptionJob(sourceURL: URL(fileURLWithPath: "/tmp/film.mkv"), settings: settings)
+        job.transcriptSegments = (1...30).map { TranscriptionSegment(id: $0, start: Double($0), end: Double($0) + 1, text: "x") }
+
+        job.status = .translating
+        #expect(AppModel.transcriptIsComplete(job, passCueCount: 30))
+        // A streamed batch queued after the final transcript landed.
+        #expect(!AppModel.transcriptIsComplete(job, passCueCount: 12))
+        // A re-transcription keeps the old transcript until it finishes.
+        job.status = .transcribing
+        #expect(!AppModel.transcriptIsComplete(job, passCueCount: 30))
+        job.status = .translating
+        job.transcriptSegments = []
+        #expect(!AppModel.transcriptIsComplete(job, passCueCount: 0))
+    }
+
     // MARK: Prompts
 
     @Test func vietnameseInstructionsNamePronounPairs() {

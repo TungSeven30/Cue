@@ -330,7 +330,26 @@ struct CLIRunner {
         let reporter = console.progressReporter(stage: "translate")
         let service = TranslationService()
         var bible: FilmBible?
-        if snapshot.useFilmBible, manifest.transcript.count >= FilmBible.minimumCues {
+        let googleKey = settings.translationAPIKey(for: .google)
+        if snapshot.useFilmBible, snapshot.filmBibleListens, !googleKey.isEmpty, manifest.transcript.count >= FilmBible.minimumCues,
+            let audio = FilmBibleAudio.cachedAudio(for: manifest.sourceURL)
+        {
+            do {
+                bible = try await service.buildListeningFilmBible(
+                    segments: manifest.transcript,
+                    audioURL: audio,
+                    sourceLanguage: TranslationService.translationSourceLanguage(
+                        translationSetting: snapshot.translationSourceLanguage,
+                        transcriptionSetting: snapshot.sourceLanguage
+                    ),
+                    targetLanguage: snapshot.translationTargetLanguage,
+                    apiKey: googleKey
+                )
+            } catch {
+                manifest.note("Listening pass skipped: \(error.localizedDescription)")
+            }
+        }
+        if bible == nil, snapshot.useFilmBible, manifest.transcript.count >= FilmBible.minimumCues {
             do {
                 bible = try await service.buildFilmBible(
                     segments: manifest.transcript,

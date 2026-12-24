@@ -1148,8 +1148,213 @@ struct TranslationService: Sendable {
         return payload.bible(targetLanguage: target, sourceCueCount: segments.count, model: model)
     }
 
+    // MARK: - Film bible listening pass (Gemini)
+
+    static let geminiBaseURL = "https://generativelanguage.googleapis.com"
+
+    /// Builds the bible from the transcript and the film's audio together:
+    /// uploads the cached WAV to the Gemini Files API, waits for it to turn
+    /// ACTIVE, sends one generateContent request with the audio and the
+    /// timestamped transcript, then deletes the upload. Voices settle what
+    /// text cannot (who is speaking, their gender and age, how warm or cold an
+    /// exchange is), which is exactly what a Vietnamese pronoun pair hangs on.
+    /// Throws on any failure so the caller can fall back to the text-only bible.
+    func buildListeningFilmBible(
+        segments: [TranscriptionSegment],
+        audioURL: URL,
+        sourceLanguage: String,
+        targetLanguage: String,
+        apiKey: String,
+        model: String = FilmBible.listeningModel,
+        pollInterval: Duration = .seconds(2),
+        maxPolls: Int = 300
+    ) async throws -> FilmBible {
+        guard !apiKey.isEmpty else {
+            throw TranslationServiceError.missingAPIKey(TranslationProvider.google.label)
+        }
+        let target = targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "English" : targetLanguage
+        var file = try await uploadGeminiFile(audioURL, mimeType: "audio/wav", apiKey: apiKey)
+        do {
+            var polls = 0
+            while file.state == "PROCESSING" {
+                guard polls < maxPolls else {
+                    throw TranslationServiceError.apiError("Google took too long to process the uploaded audio.")
+                }
+                polls += 1
+                try await Task.sleep(for: pollInterval)
+                file = try await fetchGeminiFile(named: file.name, apiKey: apiKey)
+            }
+            guard file.state == nil || file.state == "ACTIVE" else {
+                throw TranslationServiceError.apiError("Google could not process the uploaded audio (\(file.state ?? "unknown state")).")
+            }
+            let request = try Self.makeListeningRequest(
+                model: model,
+                apiKey: apiKey,
+                systemPrompt: Self.filmBibleInstructions(sourceLanguage: sourceLanguage, targetLanguage: target, withAudio: true),
+                audioURI: file.uri,
+                mimeType: file.mimeType ?? "audio/wav",
+                userText: "Transcript:\n\(Self.filmBibleTranscript(segments))"
+            )
+            let (data, response) = try await httpClient.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse else {
+                throw TranslationServiceError.invalidResponse
+            }
+            guard (200..<300).contains(httpResponse.statusCode) else {
+                throw Self.classifyAPIError(provider: .google, data: data, statusCode: httpResponse.statusCode, model: model)
+            }
+            let rawText = try Self.extractOutputText(provider: .google, data: data)
+            guard let jsonData = Self.extractJSONObject(from: rawText).data(using: .utf8) else {
+                throw TranslationServiceError.invalidResponse
+            }
+            let payload = try JSONDecoder().decode(FilmBiblePayload.self, from: jsonData)
+            await deleteGeminiFile(named: file.name, apiKey: apiKey)
+            return payload.bible(targetLanguage: target, sourceCueCount: segments.count, model: model, heardAudio: true)
+        } catch {
+            // Google deletes uploads after 48 hours anyway; this just does it now.
+            await deleteGeminiFile(named: file.name, apiKey: apiKey)
+            throw error
+        }
+    }
+
+    /// The Files API resource fields the listening pass reads.
+    struct GeminiFile: Decodable, Sendable {
+        let name: String
+        let uri: String
+        let mimeType: String?
+        let state: String?
+    }
+
+    private struct GeminiFileEnvelope: Decodable {
+        let file: GeminiFile
+    }
+
+    /// Resumable upload in two requests: "start" returns an upload URL in the
+    /// x-goog-upload-url header, then "upload, finalize" sends the bytes.
+    private func uploadGeminiFile(_ fileURL: URL, mimeType: String, apiKey: String) async throws -> GeminiFile {
+        let bytes = try Data(contentsOf: fileURL, options: .mappedIfSafe)
+        let start = try Self.makeUploadStartRequest(
+            byteCount: bytes.count,
+            mimeType: mimeType,
+            displayName: fileURL.lastPathComponent,
+            apiKey: apiKey
+        )
+        let (startData, startResponse) = try await httpClient.data(for: start)
+        guard let startHTTP = startResponse as? HTTPURLResponse else {
+            throw TranslationServiceError.invalidResponse
+        }
+        guard (200..<300).contains(startHTTP.statusCode) else {
+            throw Self.classifyAPIError(provider: .google, data: startData, statusCode: startHTTP.statusCode, model: FilmBible.listeningModel)
+        }
+        guard let uploadURLString = startHTTP.value(forHTTPHeaderField: "x-goog-upload-url"),
+            let uploadURL = URL(string: uploadURLString)
+        else {
+            throw TranslationServiceError.apiError("Google did not return an upload URL for the audio.")
+        }
+
+        var upload = URLRequest(url: uploadURL)
+        upload.httpMethod = "POST"
+        // A two-hour film is about 230 MB; give the transfer room.
+        upload.timeoutInterval = 900
+        upload.setValue("\(bytes.count)", forHTTPHeaderField: "Content-Length")
+        upload.setValue("0", forHTTPHeaderField: "X-Goog-Upload-Offset")
+        upload.setValue("upload, finalize", forHTTPHeaderField: "X-Goog-Upload-Command")
+        upload.httpBody = bytes
+        let (data, response) = try await httpClient.data(for: upload)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw TranslationServiceError.invalidResponse
+        }
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            throw Self.classifyAPIError(provider: .google, data: data, statusCode: httpResponse.statusCode, model: FilmBible.listeningModel)
+        }
+        return try JSONDecoder().decode(GeminiFileEnvelope.self, from: data).file
+    }
+
+    private func fetchGeminiFile(named name: String, apiKey: String) async throws -> GeminiFile {
+        guard let url = URL(string: "\(Self.geminiBaseURL)/v1beta/\(name)") else {
+            throw TranslationServiceError.invalidResponse
+        }
+        var request = URLRequest(url: url)
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        let (data, response) = try await httpClient.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw TranslationServiceError.invalidResponse
+        }
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            throw Self.classifyAPIError(provider: .google, data: data, statusCode: httpResponse.statusCode, model: FilmBible.listeningModel)
+        }
+        return try JSONDecoder().decode(GeminiFile.self, from: data)
+    }
+
+    /// Best effort: a failed delete never fails the bible.
+    private func deleteGeminiFile(named name: String, apiKey: String) async {
+        guard let url = URL(string: "\(Self.geminiBaseURL)/v1beta/\(name)") else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        _ = try? await httpClient.data(for: request)
+    }
+
+    /// Internal so the request can be unit-tested.
+    static func makeUploadStartRequest(byteCount: Int, mimeType: String, displayName: String, apiKey: String) throws -> URLRequest {
+        guard let url = URL(string: "\(geminiBaseURL)/upload/v1beta/files") else {
+            throw TranslationServiceError.invalidResponse
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        request.setValue("resumable", forHTTPHeaderField: "X-Goog-Upload-Protocol")
+        request.setValue("start", forHTTPHeaderField: "X-Goog-Upload-Command")
+        request.setValue("\(byteCount)", forHTTPHeaderField: "X-Goog-Upload-Header-Content-Length")
+        request.setValue(mimeType, forHTTPHeaderField: "X-Goog-Upload-Header-Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["file": ["display_name": displayName]])
+        return request
+    }
+
+    /// generateContent with the uploaded audio as the first part and the
+    /// transcript as the second. Internal so the body can be unit-tested.
+    static func makeListeningRequest(
+        model: String,
+        apiKey: String,
+        systemPrompt: String,
+        audioURI: String,
+        mimeType: String,
+        userText: String
+    ) throws -> URLRequest {
+        let modelID = removingRoutingPrefix("models/", from: model)
+        guard let url = URL(string: "\(geminiBaseURL)/v1beta/models/\(modelID):generateContent") else {
+            throw TranslationServiceError.fatalAPIError("The Gemini model name \"\(model)\" is not a valid model id.")
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        // Google reads a whole film's audio before it answers.
+        request.timeoutInterval = 600
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(
+            GeminiRequest(
+                systemInstruction: .init(parts: [.init(text: systemPrompt)]),
+                contents: [
+                    .init(
+                        role: "user",
+                        parts: [
+                            .init(fileData: .init(mimeType: mimeType, fileUri: audioURI)),
+                            .init(text: userText),
+                        ]
+                    )
+                ],
+                generationConfig: .init(
+                    responseMimeType: "application/json",
+                    responseJsonSchema: FilmBibleSchema.schema,
+                    maxOutputTokens: 8_192
+                )
+            )
+        )
+        return request
+    }
+
     /// Internal so the instructions can be unit-tested.
-    static func filmBibleInstructions(sourceLanguage: String, targetLanguage: String) -> String {
+    static func filmBibleInstructions(sourceLanguage: String, targetLanguage: String, withAudio: Bool = false) -> String {
         let vietnamese = targetLanguage.lowercased().contains("vietnam")
         let addressExample =
             vietnamese
@@ -1162,10 +1367,14 @@ struct TranslationService: Sendable {
             2. Forms of address: for each pair of characters who speak to each other, how the speaker refers to themself and how they address the listener in \(targetLanguage). \(addressExample) Note when and why a pair changes (for example after a fight, or when strangers become friends).
             3. Terms: recurring names of places, organizations, titles, ranks, honorifics, catchphrases, and invented words, each with one consistent \(targetLanguage) rendering.
             4. Synopsis: two or three sentences on the premise and the main relationships. Register: one sentence on the tone of the dialogue (formal, crude, period, playful).
-            Use only evidence from the transcript. Write "unknown" rather than guessing a gender. Leave a list empty rather than invent entries. Keep every field short.
-            Return JSON only, matching the schema.
+            Use only evidence from the transcript\(withAudio ? " and the audio" : ""). Write "unknown" rather than guessing a gender. Leave a list empty rather than invent entries. Keep every field short.
+            \(withAudio ? Self.filmBibleListeningNote + "\n" : "")Return JSON only, matching the schema.
             """
     }
+
+    /// Added to the bible instructions when the request carries the audio.
+    static let filmBibleListeningNote =
+        "You also have the film's full audio track, and the transcript timestamps line up with it. Listen to it: tell speakers apart by voice, judge gender and rough age from the voices, hear the tone and intimacy of each exchange (formal, teasing, angry, tender) that the text alone misses, and prefer the audio when the transcript has misheard a name or term."
 
     /// Timestamped transcript for the bible request, capped like the summary
     /// input: even a three-hour film fits, and the cap guards pathological input.
@@ -1422,8 +1631,22 @@ private struct ChatCompletionsEnvelope: Decodable {
 // MARK: - Google Gemini API types
 
 private struct GeminiRequest: Encodable {
+    struct FileData: Encodable {
+        let mimeType: String
+        let fileUri: String
+    }
+    /// Exactly one of `text` and `fileData` is set; nil keys are omitted.
     struct Part: Encodable {
-        let text: String
+        var text: String?
+        var fileData: FileData?
+
+        init(text: String) {
+            self.text = text
+        }
+
+        init(fileData: FileData) {
+            self.fileData = fileData
+        }
     }
     struct SystemInstruction: Encodable {
         let parts: [Part]
@@ -1435,6 +1658,7 @@ private struct GeminiRequest: Encodable {
     struct GenerationConfig: Encodable {
         let responseMimeType: String
         let responseJsonSchema: JSONValue
+        var maxOutputTokens: Int? = nil
     }
 
     let systemInstruction: SystemInstruction

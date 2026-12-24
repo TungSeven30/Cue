@@ -53,7 +53,15 @@ struct FilmBible: Codable, Hashable, Sendable {
     /// The model that wrote it, for the job log and the panel.
     var model: String
     var createdAt: Date
+    /// True when the model also listened to the audio track. Optional so a
+    /// bible saved before the listening pass existed still decodes.
+    var heardAudio: Bool? = nil
 
+    var listened: Bool { heardAudio == true }
+
+    /// Gemini model for the listening pass: it takes a whole film's audio
+    /// (about 32 tokens per second) in one request.
+    static let listeningModel = "gemini-helium"
     /// Fewer cues than this gives a brief nothing to work from, and a short
     /// clip translates fine without one.
     static let minimumCues = 20
@@ -155,7 +163,13 @@ struct FilmBiblePayload: Decodable {
     let address_pairs: [AddressPair]
     let terms: [Term]
 
-    func bible(targetLanguage: String, sourceCueCount: Int, model: String, createdAt: Date = Date()) -> FilmBible {
+    func bible(
+        targetLanguage: String,
+        sourceCueCount: Int,
+        model: String,
+        heardAudio: Bool = false,
+        createdAt: Date = Date()
+    ) -> FilmBible {
         FilmBible(
             synopsis: synopsis,
             register: register,
@@ -175,7 +189,8 @@ struct FilmBiblePayload: Decodable {
             targetLanguage: targetLanguage,
             sourceCueCount: sourceCueCount,
             model: model,
-            createdAt: createdAt
+            createdAt: createdAt,
+            heardAudio: heardAudio ? true : nil
         )
     }
 }
@@ -226,4 +241,22 @@ enum FilmBibleSchema {
         "address_pairs": array(of: addressPairSchema),
         "terms": array(of: object(["source": stringField(), "target": stringField()])),
     ])
+}
+
+/// Finds the film's extracted audio for the listening pass. Transcription
+/// already wrote a 16 kHz mono WAV into `AudioCache`; the plain extraction
+/// is preferred, the "clean audio" one is the fallback.
+enum FilmBibleAudio {
+    /// The Files API takes up to 2 GB per file; a 16 kHz mono WAV reaches
+    /// that after about 17 hours, far past any film.
+    static let maxUploadBytes: UInt64 = 2_000_000_000
+
+    static func cachedAudio(for sourceURL: URL) -> URL? {
+        for preprocess in [false, true] {
+            guard let url = try? AudioCache.cachedAudioURL(for: sourceURL, preprocess: preprocess) else { continue }
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64) ?? 0
+            if size > 0, size <= maxUploadBytes { return url }
+        }
+        return nil
+    }
 }

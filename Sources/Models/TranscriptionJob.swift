@@ -297,6 +297,9 @@ struct JobSettingsSnapshot: Codable, Hashable {
     var translationChunkMode: TranslationChunkMode
     var translationParallelism: Int
     var useFilmBible: Bool
+    /// Let the film bible listen to the cached audio track (Gemini) when a
+    /// Google key is set. Off falls back to the transcript-only bible.
+    var filmBibleListens: Bool
     var preprocessAudio: Bool
     var vadFilter: Bool
     var removeEmptySegments: Bool
@@ -325,6 +328,7 @@ struct JobSettingsSnapshot: Codable, Hashable {
         translationChunkMode = settings.translationChunkMode
         translationParallelism = settings.translationParallelism
         useFilmBible = settings.useFilmBible
+        filmBibleListens = settings.filmBibleListens
         preprocessAudio = settings.preprocessAudio
         vadFilter = settings.vadFilter
         removeEmptySegments = settings.removeEmptySegments
@@ -354,6 +358,7 @@ struct JobSettingsSnapshot: Codable, Hashable {
         translationChunkMode = try container.decodeIfPresent(TranslationChunkMode.self, forKey: .translationChunkMode) ?? .balanced
         translationParallelism = try container.decodeIfPresent(Int.self, forKey: .translationParallelism) ?? 2
         useFilmBible = try container.decodeIfPresent(Bool.self, forKey: .useFilmBible) ?? true
+        filmBibleListens = try container.decodeIfPresent(Bool.self, forKey: .filmBibleListens) ?? true
         preprocessAudio = try container.decodeIfPresent(Bool.self, forKey: .preprocessAudio) ?? true
         vadFilter = try container.decodeIfPresent(Bool.self, forKey: .vadFilter) ?? true
         removeEmptySegments = try container.decodeIfPresent(Bool.self, forKey: .removeEmptySegments) ?? true
@@ -434,6 +439,7 @@ extension JobSettingsSnapshot {
         updated.translationChunkMode = other.translationChunkMode
         updated.translationParallelism = other.translationParallelism
         updated.useFilmBible = other.useFilmBible
+        updated.filmBibleListens = other.filmBibleListens
         return updated
     }
 

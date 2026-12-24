@@ -456,6 +456,9 @@ final class AppSettingsStore: ObservableObject {
             save()
         }
     }
+    /// Build a whole-film brief (characters, forms of address, terms) before
+    /// translating and give it to every chunk. See `FilmBible`.
+    @Published var useFilmBible: Bool { didSet { save() } }
     @Published var lastExportDirectory: String { didSet { save() } }
     /// Where yt-dlp downloads land. Empty means the built-in default
     /// (~/Movies/Cue Downloads); a stored path is used verbatim.
@@ -586,6 +589,7 @@ final class AppSettingsStore: ObservableObject {
         showAdvancedControls = defaults.bool(forKey: "showAdvancedControls")
         translationChunkMode = TranslationChunkMode(rawValue: defaults.string(forKey: "translationChunkMode") ?? "") ?? .balanced
         translationParallelism = max(1, min(4, defaults.object(forKey: "translationParallelism") as? Int ?? 2))
+        useFilmBible = defaults.object(forKey: "useFilmBible") as? Bool ?? true
         lastExportDirectory = defaults.string(forKey: "lastExportDirectory") ?? ""
         downloadDirectory = defaults.string(forKey: "downloadDirectory") ?? ""
         preprocessAudio = defaults.object(forKey: "preprocessAudio") as? Bool ?? true
@@ -746,6 +750,7 @@ final class AppSettingsStore: ObservableObject {
         defaults.set(showAdvancedControls, forKey: "showAdvancedControls")
         defaults.set(translationChunkMode.rawValue, forKey: "translationChunkMode")
         defaults.set(translationParallelism, forKey: "translationParallelism")
+        defaults.set(useFilmBible, forKey: "useFilmBible")
         defaults.set(lastExportDirectory, forKey: "lastExportDirectory")
         defaults.set(downloadDirectory, forKey: "downloadDirectory")
         defaults.set(preprocessAudio, forKey: "preprocessAudio")

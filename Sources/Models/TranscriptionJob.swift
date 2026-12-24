@@ -153,6 +153,9 @@ struct TranscriptionJob: Codable, Identifiable, Hashable {
     /// The translation exactly as the last translation run produced it.
     /// Same rules as `machineTranscriptSegments`.
     var machineTranslatedSegments: [TranscriptionSegment]?
+    /// The whole-film brief the last translation used. Cleared whenever the
+    /// transcript is replaced, since it describes that transcript.
+    var filmBible: FilmBible?
 
     var sourceURL: URL {
         // .notDirectory skips the lstat that URL(fileURLWithPath:) performs to
@@ -196,6 +199,7 @@ struct TranscriptionJob: Codable, Identifiable, Hashable {
         self.folderID = nil
         self.machineTranscriptSegments = nil
         self.machineTranslatedSegments = nil
+        self.filmBible = nil
     }
 
     init(from decoder: Decoder) throws {
@@ -228,6 +232,7 @@ struct TranscriptionJob: Codable, Identifiable, Hashable {
         folderID = try container.decodeIfPresent(UUID.self, forKey: .folderID)
         machineTranscriptSegments = try container.decodeIfPresent([TranscriptionSegment].self, forKey: .machineTranscriptSegments)
         machineTranslatedSegments = try container.decodeIfPresent([TranscriptionSegment].self, forKey: .machineTranslatedSegments)
+        filmBible = try container.decodeIfPresent(FilmBible.self, forKey: .filmBible)
     }
 
     func importedSource(for slot: SubtitleSidecarScanner.Slot) -> ImportedSubtitleSource? {
@@ -291,6 +296,7 @@ struct JobSettingsSnapshot: Codable, Hashable {
     var translationTargetLanguage: String
     var translationChunkMode: TranslationChunkMode
     var translationParallelism: Int
+    var useFilmBible: Bool
     var preprocessAudio: Bool
     var vadFilter: Bool
     var removeEmptySegments: Bool
@@ -318,6 +324,7 @@ struct JobSettingsSnapshot: Codable, Hashable {
         translationTargetLanguage = settings.translationTargetLanguage
         translationChunkMode = settings.translationChunkMode
         translationParallelism = settings.translationParallelism
+        useFilmBible = settings.useFilmBible
         preprocessAudio = settings.preprocessAudio
         vadFilter = settings.vadFilter
         removeEmptySegments = settings.removeEmptySegments
@@ -346,6 +353,7 @@ struct JobSettingsSnapshot: Codable, Hashable {
         translationTargetLanguage = try container.decodeIfPresent(String.self, forKey: .translationTargetLanguage) ?? "English"
         translationChunkMode = try container.decodeIfPresent(TranslationChunkMode.self, forKey: .translationChunkMode) ?? .balanced
         translationParallelism = try container.decodeIfPresent(Int.self, forKey: .translationParallelism) ?? 2
+        useFilmBible = try container.decodeIfPresent(Bool.self, forKey: .useFilmBible) ?? true
         preprocessAudio = try container.decodeIfPresent(Bool.self, forKey: .preprocessAudio) ?? true
         vadFilter = try container.decodeIfPresent(Bool.self, forKey: .vadFilter) ?? true
         removeEmptySegments = try container.decodeIfPresent(Bool.self, forKey: .removeEmptySegments) ?? true
@@ -425,6 +433,7 @@ extension JobSettingsSnapshot {
         updated.translationTargetLanguage = other.translationTargetLanguage
         updated.translationChunkMode = other.translationChunkMode
         updated.translationParallelism = other.translationParallelism
+        updated.useFilmBible = other.useFilmBible
         return updated
     }
 

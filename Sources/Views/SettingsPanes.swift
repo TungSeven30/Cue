@@ -232,11 +232,13 @@ struct TranslateSettingsPane: View {
                     }
                 }
                 Stepper("Parallel chunks: \(settings.translationParallelism)", value: $settings.translationParallelism, in: 1...4)
+                Toggle("Film bible", isOn: $settings.useFilmBible)
+                    .help("Before translating, read the whole transcript once to list characters, how each pair addresses one another, and recurring terms, then give that to every chunk.")
             } header: {
                 SettingsSectionHeader("Batching")
             } footer: {
                 SettingsFootnote(
-                    "Subtitles are translated in chunks. Faster uses larger chunks; Safer uses smaller ones. More parallel chunks finish sooner but send more requests at once."
+                    "Subtitles are translated in chunks. Faster uses larger chunks; Safer uses smaller ones. More parallel chunks finish sooner but send more requests at once. Film bible adds one request per film so every chunk knows who is talking to whom."
                 )
             }
 

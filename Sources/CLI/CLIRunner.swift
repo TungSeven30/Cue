@@ -328,12 +328,31 @@ struct CLIRunner {
             )
         }
         let reporter = console.progressReporter(stage: "translate")
-        let translated = try await TranslationService().translate(
+        let service = TranslationService()
+        var bible: FilmBible?
+        if snapshot.useFilmBible, manifest.transcript.count >= FilmBible.minimumCues {
+            do {
+                bible = try await service.buildFilmBible(
+                    segments: manifest.transcript,
+                    sourceLanguage: TranslationService.translationSourceLanguage(
+                        translationSetting: snapshot.translationSourceLanguage,
+                        transcriptionSetting: snapshot.sourceLanguage
+                    ),
+                    targetLanguage: snapshot.translationTargetLanguage,
+                    model: snapshot.openAIModel,
+                    credentials: credentials
+                )
+            } catch {
+                manifest.note("Film bible skipped: \(error.localizedDescription)")
+            }
+        }
+        let translated = try await service.translate(
             segments: manifest.transcript,
             sourceLanguage: snapshot.sourceLanguage,
             settings: snapshot,
             credentials: credentials,
             existingTranslations: manifest.translation,
+            filmBible: bible,
             progress: { progress in
                 reporter.report(fraction: progress.fraction, detail: progress.detail)
             },

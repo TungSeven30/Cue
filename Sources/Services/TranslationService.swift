@@ -95,6 +95,21 @@ private struct TranslationContextPair: Sendable {
     let translation: String
 }
 
+/// Whole-run guidance shared by every chunk: the film bible (rendered once,
+/// so every request carries an identical system-prompt prefix) and the
+/// source lines that follow each chunk.
+private struct ChunkGuidance: Sendable {
+    let filmBible: String?
+    let lookAhead: [String]
+
+    /// Guidance for the first half of a split chunk: its look-ahead starts
+    /// with the second half, which is what follows it now.
+    func firstHalf(followedBy secondHalf: [TranscriptionSegment]) -> ChunkGuidance {
+        let following = secondHalf.map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return ChunkGuidance(filmBible: filmBible, lookAhead: Array((following + lookAhead).prefix(6)))
+    }
+}
+
 private struct TranslationChunkResult {
     let chunkNumber: Int
     let segments: [TranslatedSegment]
@@ -146,10 +161,12 @@ struct TranslationService: Sendable {
         settings: JobSettingsSnapshot,
         credentials: TranslationCredentials,
         existingTranslations: [TranscriptionSegment],
+        filmBible: FilmBible? = nil,
         progress: @escaping @MainActor (JobProgress) -> Void,
         onPartial: @escaping @MainActor ([TranscriptionSegment]) -> Void
     ) async throws -> [TranscriptionSegment] {
         let model = settings.openAIModel
+        let biblePrompt = filmBible.flatMap { $0.isEmpty ? nil : $0.promptText() }
         let provider = credentials.provider
         let apiKey = credentials.apiKey
         let localEndpoint = credentials.localEndpoint
@@ -219,6 +236,10 @@ struct TranslationService: Sendable {
                 for (index, chunk) in indexedChunks {
                     let chunkNumber = index + 1
                     let context = Self.contextPairs(before: chunk, in: segments, translatedByID: translatedByID)
+                    let guidance = ChunkGuidance(
+                        filmBible: biblePrompt,
+                        lookAhead: Self.lookAheadLines(after: chunk, in: segments)
+                    )
                     group.addTask {
                         do {
                             let translatedChunk = try await translateChunkWithRetry(
@@ -232,7 +253,8 @@ struct TranslationService: Sendable {
                                 model: model,
                                 provider: provider,
                                 localEndpoint: localEndpoint,
-                                context: context
+                                context: context,
+                                guidance: guidance
                             )
                             return .success(TranslationChunkResult(chunkNumber: chunkNumber, segments: translatedChunk))
                         } catch {
@@ -323,7 +345,8 @@ struct TranslationService: Sendable {
         model: String,
         provider: TranslationProvider,
         localEndpoint: String,
-        context: [TranslationContextPair]
+        context: [TranslationContextPair],
+        guidance: ChunkGuidance
     ) async throws -> [TranslatedSegment] {
         var lastError: Error?
         let maxAttempts = 4
@@ -340,7 +363,8 @@ struct TranslationService: Sendable {
                     model: model,
                     provider: provider,
                     localEndpoint: localEndpoint,
-                    context: context
+                    context: context,
+                    guidance: guidance
                 )
             } catch let hint as RetryAfterHint {
                 // A 429 that named its own wait: honor it (bounded) instead of
@@ -384,6 +408,7 @@ struct TranslationService: Sendable {
         // than failing the whole run over one bad response.
         if segments.count >= 2, let error = lastError, Self.isSplittable(error) {
             let midpoint = segments.count / 2
+            let firstGuidance = guidance.firstHalf(followedBy: Array(segments[midpoint...]))
             let firstHalf = try await translateChunkWithRetry(
                 Array(segments[..<midpoint]),
                 chunkNumber: chunkNumber,
@@ -395,7 +420,8 @@ struct TranslationService: Sendable {
                 model: model,
                 provider: provider,
                 localEndpoint: localEndpoint,
-                context: context
+                context: context,
+                guidance: firstGuidance
             )
             let secondHalf = try await translateChunkWithRetry(
                 Array(segments[midpoint...]),
@@ -408,7 +434,8 @@ struct TranslationService: Sendable {
                 model: model,
                 provider: provider,
                 localEndpoint: localEndpoint,
-                context: context
+                context: context,
+                guidance: guidance
             )
             return firstHalf + secondHalf
         }
@@ -569,21 +596,20 @@ struct TranslationService: Sendable {
         model: String,
         provider: TranslationProvider,
         localEndpoint: String,
-        context: [TranslationContextPair]
+        context: [TranslationContextPair],
+        guidance: ChunkGuidance
     ) async throws -> [TranslatedSegment] {
-        let systemPrompt = """
-            \(prompt)
+        let systemPrompt = Self.chunkSystemPrompt(
+            prompt: prompt,
+            sourceLanguage: sourceLanguage,
+            targetLanguage: targetLanguage,
+            filmBible: guidance.filmBible
+        )
 
-            Source language: \(sourceLanguage).
-            Target language: \(targetLanguage).
-            Preserve segment count, ordering, ids, and timing alignment.
-            Keep lines concise for subtitles.
-            When earlier translated context is provided, keep terminology, names, tone, speaker register, and pronouns consistent with it. Never re-output context lines.
-            This is chunk \(chunkNumber) of \(totalChunks); do not mention chunking.
-            Return JSON only in the shape {"segments":[{"id":1,"text":"..."}]}.
-            """
-
-        var userText = ""
+        // The chunk position lives in the user turn, not the system prompt,
+        // so every chunk of a run shares one system prompt and providers
+        // with prompt caching bill the repeated prefix at the cached rate.
+        var userText = "This is chunk \(chunkNumber) of \(totalChunks); do not mention chunking.\n\n"
         if !context.isEmpty {
             let contextLines =
                 context
@@ -600,6 +626,14 @@ struct TranslationService: Sendable {
             Segments:
             \(String(decoding: try JSONEncoder().encode(segments), as: UTF8.self))
             """
+        if !guidance.lookAhead.isEmpty {
+            userText += """
+
+
+                Lines that follow these segments (context only, so a sentence split across cues reads as one thought; do not translate or output them):
+                \(guidance.lookAhead.joined(separator: "\n"))
+                """
+        }
 
         let request = try Self.makeRequest(
             provider: provider,
@@ -1041,6 +1075,117 @@ struct TranslationService: Sendable {
         )
     }
 
+    /// The system prompt every chunk of a run shares. Internal so tests can
+    /// pin that it is identical across chunks (the prompt-caching prefix).
+    static func chunkSystemPrompt(prompt: String, sourceLanguage: String, targetLanguage: String, filmBible: String?) -> String {
+        var text = """
+            \(prompt)
+
+            Source language: \(sourceLanguage).
+            Target language: \(targetLanguage).
+            Preserve segment count, ordering, ids, and timing alignment.
+            Keep lines concise for subtitles.
+            When earlier translated context is provided, keep terminology, names, tone, speaker register, and pronouns consistent with it. Never re-output context lines.
+            Return JSON only in the shape {"segments":[{"id":1,"text":"..."}]}.
+            """
+        if let filmBible, !filmBible.isEmpty {
+            text += """
+
+
+                \(filmBible)
+                When a line's speaker or listener is clear from the bible and the surrounding lines, use the forms of address it gives for that pair.
+                """
+        }
+        return text
+    }
+
+    /// Source lines immediately after a chunk, so the model can see where a
+    /// sentence split across cues is going. Internal for tests.
+    static func lookAheadLines(after chunk: [TranscriptionSegment], in segments: [TranscriptionSegment], limit: Int = 6) -> [String] {
+        guard let lastID = chunk.last?.id,
+            let end = segments.firstIndex(where: { $0.id == lastID })
+        else {
+            return []
+        }
+        return segments[(end + 1)...]
+            .prefix(limit)
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    // MARK: - Film bible
+
+    /// Builds the whole-film brief in one request over the full transcript.
+    /// Throws like a translation chunk would; callers treat a failure as
+    /// "translate without a bible", never as a failed job.
+    func buildFilmBible(
+        segments: [TranscriptionSegment],
+        sourceLanguage: String,
+        targetLanguage: String,
+        model: String,
+        credentials: TranslationCredentials
+    ) async throws -> FilmBible {
+        let provider = credentials.provider
+        guard provider == .local || !credentials.apiKey.isEmpty else {
+            throw TranslationServiceError.missingAPIKey(provider.label)
+        }
+        let target = targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "English" : targetLanguage
+        let request = try Self.makeRequest(
+            provider: provider,
+            model: model,
+            apiKey: credentials.apiKey,
+            systemPrompt: Self.filmBibleInstructions(sourceLanguage: sourceLanguage, targetLanguage: target),
+            userText: "Transcript:\n\(Self.filmBibleTranscript(segments))",
+            schemaName: "film_bible",
+            schema: FilmBibleSchema.schema,
+            maxOutputTokens: 8_192,
+            localEndpoint: credentials.localEndpoint
+        )
+        let (data, response) = try await httpClient.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw TranslationServiceError.invalidResponse
+        }
+        guard (200..<300).contains(httpResponse.statusCode) else {
+            throw Self.classifyAPIError(provider: provider, data: data, statusCode: httpResponse.statusCode, model: model)
+        }
+        let rawText = try Self.extractOutputText(provider: provider, data: data)
+        guard let jsonData = Self.extractJSONObject(from: rawText).data(using: .utf8) else {
+            throw TranslationServiceError.invalidResponse
+        }
+        let payload = try JSONDecoder().decode(FilmBiblePayload.self, from: jsonData)
+        return payload.bible(targetLanguage: target, sourceCueCount: segments.count, model: model)
+    }
+
+    /// Internal so the instructions can be unit-tested.
+    static func filmBibleInstructions(sourceLanguage: String, targetLanguage: String) -> String {
+        let vietnamese = targetLanguage.lowercased().contains("vietnam")
+        let addressExample =
+            vietnamese
+            ? "Vietnamese must choose a pronoun pair for every exchange from age, status, kinship, and intimacy (for example tôi/anh, anh/em, em/chị, con/bố, cháu/bác, tao/mày, ta/ngươi); give the pair each speaker uses."
+            : "Give the pronouns, honorifics, or titles each speaker uses for themself and for the listener in \(targetLanguage)."
+        return """
+            You prepare a localization brief ("film bible") for translating a film's subtitles from \(sourceLanguage) into \(targetLanguage).
+            Read the whole transcript first. Lines are in order, prefixed with their start time; speakers are not labeled, so infer who is talking from names, replies, and content.
+            1. Characters: every named or recurring character. Give the name as it appears in the transcript, the spelling to use in \(targetLanguage) (keep the established transliteration convention for \(targetLanguage) audiences), gender (male, female, or unknown), and a short phrase on their role and relationships.
+            2. Forms of address: for each pair of characters who speak to each other, how the speaker refers to themself and how they address the listener in \(targetLanguage). \(addressExample) Note when and why a pair changes (for example after a fight, or when strangers become friends).
+            3. Terms: recurring names of places, organizations, titles, ranks, honorifics, catchphrases, and invented words, each with one consistent \(targetLanguage) rendering.
+            4. Synopsis: two or three sentences on the premise and the main relationships. Register: one sentence on the tone of the dialogue (formal, crude, period, playful).
+            Use only evidence from the transcript. Write "unknown" rather than guessing a gender. Leave a list empty rather than invent entries. Keep every field short.
+            Return JSON only, matching the schema.
+            """
+    }
+
+    /// Timestamped transcript for the bible request, capped like the summary
+    /// input: even a three-hour film fits, and the cap guards pathological input.
+    static func filmBibleTranscript(_ segments: [TranscriptionSegment], maxCharacters: Int = 200_000) -> String {
+        let lines = segments.map { segment -> String in
+            let total = max(0, Int(segment.start))
+            let stamp = String(format: "%02d:%02d:%02d", total / 3600, (total / 60) % 60, total % 60)
+            return "[\(stamp)] \(segment.text.trimmingCharacters(in: .whitespacesAndNewlines))"
+        }
+        return String(lines.joined(separator: "\n").prefix(maxCharacters))
+    }
+
     static func validate(_ translated: [TranslatedSegment], expected segments: [TranscriptionSegment]) throws {
         let expectedIDs = Set(segments.map(\.id))
         let actualIDs = Set(translated.map(\.id))
@@ -1074,7 +1219,7 @@ struct TranslationService: Sendable {
         return String(trimmed[start...end])
     }
 
-    private static func translationSourceLanguage(translationSetting: String, transcriptionSetting: String) -> String {
+    static func translationSourceLanguage(translationSetting: String, transcriptionSetting: String) -> String {
         let trimmedTranslation = translationSetting.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedTranslation.isEmpty && trimmedTranslation.lowercased() != "auto" {
             return trimmedTranslation

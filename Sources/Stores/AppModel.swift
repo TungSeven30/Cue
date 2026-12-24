@@ -107,6 +107,19 @@ final class AppModel: ObservableObject {
     /// updateJob, which stamps updatedAt, so (updatedAt, counts) proves the
     /// cached comparison still describes the job.
     private var editStatsCache: [SubtitleWarningCache.Key: (stamp: EditStatsStamp, stats: SubtitleEditStats?)] = [:]
+    /// A film bible request in flight per job, so concurrent passes share it.
+    private var filmBibleTasks: [UUID: Task<FilmBible?, Never>] = [:]
+    /// Cue count of the last failed film bible build per job, so a provider
+    /// that rejects the request is not asked again on every streamed pass.
+    private var filmBibleFailedAt: [UUID: FilmBibleFailure] = [:]
+
+    /// A failed bible build: how many cues it saw, and whether the transcript
+    /// was finished, so a failure on a streamed batch still lets the final
+    /// pass retry once.
+    private struct FilmBibleFailure {
+        let cueCount: Int
+        let transcriptComplete: Bool
+    }
     private let watchLedger: WatchFolderLedger
     private lazy var watchCoordinator = WatchFolderCoordinator(
         makeService: { [weak self] id in
@@ -2184,6 +2197,9 @@ final class AppModel: ObservableObject {
         )
         // The translation is cleared below, so its baseline goes with it.
         jobs[index].machineTranslatedSegments = nil
+        // The bible and any earlier failure described the previous transcript.
+        jobs[index].filmBible = nil
+        filmBibleFailedAt[jobID] = nil
         if canResumeTranscription {
             jobs[index].translatedSegments = []
             // Keep partialTranslatedSegments so progressive translation can resume.
@@ -2244,12 +2260,23 @@ final class AppModel: ObservableObject {
                 overlapAllowed: overlapAllowed,
                 translate: { [weak self] segments, existing, onPartial in
                     guard let self else { throw CancellationError() }
+                    let current = self.job(withID: jobID)
+                    let transcriptComplete = current.map { Self.transcriptIsComplete($0, passCueCount: segments.count) } ?? false
+                    let bible = await self.filmBible(
+                        for: jobID,
+                        segments: segments,
+                        settings: resolved,
+                        credentials: credentials,
+                        transcriptComplete: transcriptComplete
+                    )
+                    try Task.checkCancellation()
                     return try await self.translationService.translate(
                         segments: segments,
                         sourceLanguage: resolved.sourceLanguage,
                         settings: resolved,
                         credentials: credentials,
                         existingTranslations: existing,
+                        filmBible: bible,
                         progress: { [weak self] update in
                             self?.recordStreamingTranslationProgress(update, for: jobID)
                         },
@@ -2513,14 +2540,25 @@ final class AppModel: ObservableObject {
         requestNotificationAuthorizationIfNeeded()
         translationJobID = jobID
         updateProcessingActivity()
+        filmBibleFailedAt[jobID] = nil
         translationTask = Task { [self] in
             do {
+                let credentials = makeCredentials(for: resolved.openAIModel)
+                let bible = await filmBible(
+                    for: jobID,
+                    segments: segments,
+                    settings: resolved,
+                    credentials: credentials,
+                    transcriptComplete: true
+                )
+                try Task.checkCancellation()
                 let result = try await translationService.translate(
                     segments: segments,
                     sourceLanguage: resolved.sourceLanguage,
                     settings: resolved,
-                    credentials: makeCredentials(for: resolved.openAIModel),
-                    existingTranslations: existingTranslations
+                    credentials: credentials,
+                    existingTranslations: existingTranslations,
+                    filmBible: bible
                 ) { [weak self] progress in
                     self?.updateProgress(progress, for: jobID)
                 } onPartial: { [weak self] partial in
@@ -2899,6 +2937,7 @@ final class AppModel: ObservableObject {
                 // A file is not machine output: there is no baseline to edit against.
                 job.machineTranscriptSegments = nil
                 job.machineTranslatedSegments = nil
+                job.filmBible = nil
                 // Nothing ran, so the transcription clock stays unset.
                 job.progress = JobProgress(stage: .complete, detail: "Loaded existing subtitles.", fraction: 1)
                 job.status = wasQueued && translationReady ? .queued : .transcriptionComplete
@@ -3053,6 +3092,7 @@ final class AppModel: ObservableObject {
                 job.partialTranscriptSegments = []
                 job.machineTranscriptSegments = nil
                 job.machineTranslatedSegments = nil
+                job.filmBible = nil
                 job.importedTranslationSource = nil
                 job.summary = nil
                 job.transcriptionResumeThrough = 0
@@ -3293,6 +3333,111 @@ final class AppModel: ObservableObject {
         return stats
     }
 
+    // MARK: - Film bible
+
+    /// Whether a translation pass over `passCueCount` cues sees the finished
+    /// transcript. Not just "has a transcript": a re-transcription keeps the
+    /// old one until it finishes, and a streamed pass can still be queued
+    /// with a partial batch after the final transcript lands.
+    nonisolated static func transcriptIsComplete(_ job: TranscriptionJob, passCueCount: Int) -> Bool {
+        job.status != .transcribing && !job.transcriptSegments.isEmpty && job.transcriptSegments.count == passCueCount
+    }
+
+    /// Whether a stored bible must be rebuilt for a pass over `cueCount`
+    /// cues. During streaming the transcript grows a batch at a time, so a
+    /// bible is rebuilt only when the transcript has quadrupled, and once
+    /// more when transcription has finished; otherwise every pass would pay
+    /// for a whole-transcript request.
+    nonisolated static func filmBibleNeedsRebuild(_ bible: FilmBible, cueCount: Int, transcriptComplete: Bool) -> Bool {
+        if bible.covers(cueCount: cueCount, targetLanguage: bible.targetLanguage) { return false }
+        return transcriptComplete || cueCount >= bible.sourceCueCount * 4
+    }
+
+    /// The bible for one translation pass: the stored one when it still
+    /// describes the transcript, else a fresh build. Never throws; a failed
+    /// build is logged and the pass translates without a bible (or with the
+    /// previous one).
+    private func filmBible(
+        for jobID: UUID,
+        segments: [TranscriptionSegment],
+        settings resolved: JobSettingsSnapshot,
+        credentials: TranslationCredentials,
+        transcriptComplete: Bool
+    ) async -> FilmBible? {
+        guard resolved.useFilmBible, segments.count >= FilmBible.minimumCues else { return nil }
+        let trimmedTarget = resolved.translationTargetLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetLanguage = trimmedTarget.isEmpty ? "English" : trimmedTarget
+        let stored = job(withID: jobID)?.filmBible
+        let existing = stored.flatMap { FilmBible.sameLanguage($0.targetLanguage, targetLanguage) ? $0 : nil }
+        if let existing, !Self.filmBibleNeedsRebuild(existing, cueCount: segments.count, transcriptComplete: transcriptComplete) {
+            return existing
+        }
+        if let inFlight = filmBibleTasks[jobID] {
+            return await inFlight.value ?? existing
+        }
+        if let failed = filmBibleFailedAt[jobID] {
+            let retryForFinalTranscript = transcriptComplete && !failed.transcriptComplete
+            if !retryForFinalTranscript && segments.count < failed.cueCount * 4 {
+                return existing
+            }
+        }
+
+        appendLog("Building the film bible from \(segments.count) cues with \(resolved.openAIModel).", to: jobID)
+        let sourceLanguage = TranslationService.translationSourceLanguage(
+            translationSetting: resolved.translationSourceLanguage,
+            transcriptionSetting: resolved.sourceLanguage
+        )
+        let service = translationService
+        let model = resolved.openAIModel
+        let task = Task { [weak self] () -> FilmBible? in
+            do {
+                let bible = try await service.buildFilmBible(
+                    segments: segments,
+                    sourceLanguage: sourceLanguage,
+                    targetLanguage: targetLanguage,
+                    model: model,
+                    credentials: credentials
+                )
+                guard !bible.isEmpty else {
+                    // Not stored: an empty brief would be reused while it
+                    // "covers" the transcript and block a useful rebuild.
+                    self?.filmBibleFailedAt[jobID] = FilmBibleFailure(cueCount: segments.count, transcriptComplete: transcriptComplete)
+                    self?.appendLog("Film bible came back empty. Translating without it.", to: jobID)
+                    return nil
+                }
+                self?.storeFilmBible(bible, for: jobID)
+                return bible
+            } catch is CancellationError {
+                return nil
+            } catch let error as URLError where error.code == .cancelled {
+                return nil
+            } catch {
+                self?.filmBibleFailedAt[jobID] = FilmBibleFailure(cueCount: segments.count, transcriptComplete: transcriptComplete)
+                self?.appendLog("Film bible skipped: \(error.localizedDescription) Translating without it.", to: jobID)
+                return nil
+            }
+        }
+        filmBibleTasks[jobID] = task
+        // Stop cancels the translation task; pass that on so the bible
+        // request is torn down too instead of holding Stop until it returns.
+        let built = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if filmBibleTasks[jobID] == task { filmBibleTasks[jobID] = nil }
+        return built ?? existing
+    }
+
+    private func storeFilmBible(_ bible: FilmBible, for jobID: UUID) {
+        filmBibleFailedAt[jobID] = nil
+        updateJob(jobID, debouncePersist: true) { job in
+            job.filmBible = bible
+            job.log +=
+                "Film bible ready: \(bible.characters.count) character(s), \(bible.addressPairs.count) form(s) of address, \(bible.terms.count) term(s).\n"
+        }
+    }
+
     /// Change key for the player overlay and highlight. Every mutation that
     /// reaches a job goes through updateJob, which stamps updatedAt, and the
     /// counts catch the direct clears at run start, so this is a superset of
@@ -3325,6 +3470,8 @@ final class AppModel: ObservableObject {
             // Frozen before any edit so the post-edit rate has a baseline.
             job.machineTranscriptSegments = result.segments
             job.machineTranslatedSegments = nil
+            // The bible described the old (or streamed) transcript.
+            job.filmBible = nil
             job.summary = summary
             job.status = .transcriptionComplete
             job.progress = JobProgress(stage: .complete, detail: "Transcription complete.", fraction: 1)

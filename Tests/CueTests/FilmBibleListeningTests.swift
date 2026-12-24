@@ -86,7 +86,7 @@ import Testing
         #expect(parts[1]["text"] as? String == "Transcript:\n[00:00:01] 行1")
         #expect(parts[1]["fileData"] == nil)
         let config = try #require(root["generationConfig"] as? [String: Any])
-        #expect(config["maxOutputTokens"] as? Int == 8_192)
+        #expect(config["maxOutputTokens"] == nil)
         #expect(config["responseJsonSchema"] != nil)
     }
 

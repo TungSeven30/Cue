@@ -1293,13 +1293,17 @@ struct TranslationService: Sendable {
         return try JSONDecoder().decode(GeminiFile.self, from: data)
     }
 
-    /// Best effort: a failed delete never fails the bible.
+    /// Best effort: a failed delete never fails the bible. Runs detached so
+    /// a Stop that cancelled the listening pass does not cancel its cleanup.
     private func deleteGeminiFile(named name: String, apiKey: String) async {
         guard let url = URL(string: "\(Self.geminiBaseURL)/v1beta/\(name)") else { return }
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-        _ = try? await httpClient.data(for: request)
+        let client = httpClient
+        await Task.detached {
+            _ = try? await client.data(for: request)
+        }.value
     }
 
     /// Internal so the request can be unit-tested.
@@ -1351,10 +1355,12 @@ struct TranslationService: Sendable {
                         ]
                     )
                 ],
+                // No maxOutputTokens: on Gemini it also caps thinking, and a
+                // whole-film listen can think past a small cap before it
+                // writes the JSON. The model's default leaves room for both.
                 generationConfig: .init(
                     responseMimeType: "application/json",
-                    responseJsonSchema: FilmBibleSchema.schema,
-                    maxOutputTokens: 8_192
+                    responseJsonSchema: FilmBibleSchema.schema
                 )
             )
         )

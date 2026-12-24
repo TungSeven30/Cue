@@ -349,6 +349,10 @@ struct CLIRunner {
                 manifest.note("Listening pass skipped: \(error.localizedDescription)")
             }
         }
+        if bible?.isEmpty == true {
+            manifest.note("Listening pass came back empty. Using the transcript alone.")
+            bible = nil
+        }
         if bible == nil, snapshot.useFilmBible, manifest.transcript.count >= FilmBible.minimumCues {
             do {
                 bible = try await service.buildFilmBible(

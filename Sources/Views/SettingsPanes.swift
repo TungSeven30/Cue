@@ -233,18 +233,14 @@ struct TranslateSettingsPane: View {
                 }
                 Stepper("Parallel chunks: \(settings.translationParallelism)", value: $settings.translationParallelism, in: 1...4)
                 Toggle("Film bible", isOn: $settings.useFilmBible)
-<<<<<<< HEAD
-                    .help("Before translating, read the whole transcript once to list characters, how each pair addresses one another, and recurring terms, then give that to every chunk.")
+                    .help(
+                        "Before translating, read the whole transcript once to list characters, how each pair addresses one another, and recurring terms, then give that to every chunk."
+                    )
                 Toggle("Film bible listens to the audio", isOn: $settings.filmBibleListens)
                     .disabled(!settings.useFilmBible)
                     .help(
                         "With a Google API key, Gemini also hears the film's audio once the transcript is finished, so voices settle who is speaking, their gender and age, and how close they are. The audio is uploaded to Google and deleted afterwards."
                     )
-=======
-                    .help(
-                        "Before translating, read the whole transcript once to list characters, how each pair addresses one another, and recurring terms, then give that to every chunk."
-                    )
->>>>>>> claude/film-bible-ql234u
             } header: {
                 SettingsSectionHeader("Batching")
             } footer: {

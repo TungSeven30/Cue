@@ -123,7 +123,9 @@ struct BurnInProcessTests {
                 pidFile.path,
             ])
         }
-        let deadline = ContinuousClock.now + .seconds(5)
+        // Only waits for python3 to start; a saturated CI runner has taken
+        // over 5 s to get that far, so this is generous on purpose.
+        let deadline = ContinuousClock.now + .seconds(20)
         while !FileManager.default.fileExists(atPath: pidFile.path), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -136,10 +138,10 @@ struct BurnInProcessTests {
     }
 
     // The "bad" durations (a grandchild holding the pipe for 30 s, a child
-    // ignoring SIGTERM until a 60 s alarm) sit far above the 15 s bounds: a
-    // CPU-saturated 3-core CI runner has delayed the 100 ms timeout's
-    // wake-up by 5 s while the parallel suite runs, and a missing timeout
-    // would still blow through the bound.
+    // ignoring SIGTERM until a 60 s alarm) sit above the 25 s bounds, so a
+    // missing timeout still blows through them. A CPU-saturated CI runner
+    // has delayed the 100 ms timeout's wake-up past 15 s while the parallel
+    // suite runs, which is why the bound is not tighter.
     @Test func preflightDoesNotWaitForAnInheritedPipe() async {
         let start = ContinuousClock.now
         let output = await BurnInService.runCapturingOutput(
@@ -148,7 +150,7 @@ struct BurnInProcessTests {
                 "import os, time; pid = os.fork(); time.sleep(30) if pid == 0 else None; os._exit(0)",
             ], timeout: .milliseconds(100))
         #expect(output == nil)
-        #expect(ContinuousClock.now - start < .seconds(15))
+        #expect(ContinuousClock.now - start < .seconds(25))
     }
 
     @Test func preflightTimeoutBoundsAnUnresponsiveChild() async {
@@ -161,6 +163,6 @@ struct BurnInProcessTests {
         let elapsed = ContinuousClock.now - start
         print("AUDIT12 timeout_seconds=\(elapsed)")
         #expect(output == nil)
-        #expect(elapsed < .seconds(15))
+        #expect(elapsed < .seconds(25))
     }
 }

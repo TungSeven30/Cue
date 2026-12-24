@@ -255,7 +255,10 @@ struct WatchFolderServiceTests {
         try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
         try Data(repeating: 1, count: 4096).write(to: nested.appendingPathComponent("ep1.mkv"))
 
-        let deadline = ContinuousClock.now + .seconds(20)
+        // The rescan timer fires at 60 s at the earliest, so any deadline
+        // below that still proves the event stream reported the file. 45 s
+        // leaves room for a saturated CI runner.
+        let deadline = ContinuousClock.now + .seconds(45)
         while ContinuousClock.now < deadline, ready.withLock({ $0.isEmpty }) {
             try await Task.sleep(for: .milliseconds(100))
         }

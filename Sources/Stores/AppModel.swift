@@ -2274,6 +2274,7 @@ final class AppModel: ObservableObject {
                         transcriptComplete: transcriptComplete
                     )
                     try Task.checkCancellation()
+                    self.recordTranslationBible(bible, for: jobID)
                     return try await self.translationService.translate(
                         segments: segments,
                         sourceLanguage: resolved.sourceLanguage,
@@ -2557,6 +2558,7 @@ final class AppModel: ObservableObject {
                     transcriptComplete: true
                 )
                 try Task.checkCancellation()
+                recordTranslationBible(bible, for: jobID)
                 let result = try await translationService.translate(
                     segments: segments,
                     sourceLanguage: resolved.sourceLanguage,
@@ -3112,6 +3114,8 @@ final class AppModel: ObservableObject {
             case .translation:
                 job.translatedSegments = segments
                 job.machineTranslatedSegments = nil
+                // A file was not translated with the stored bible.
+                job.translationBibleUse = TranslationBibleUse.noBible
                 job.importedTranslationSource = source
                 job.status = .translationComplete
             }
@@ -3540,6 +3544,14 @@ final class AppModel: ObservableObject {
             job.progress = JobProgress(stage: .complete, detail: "Transcription complete.", fraction: 1)
             job.log += "Transcription finished via \(result.backend). Produced \(result.segments.count) subtitle segments.\n"
         }
+    }
+
+    /// Stamps which bible this translation pass was given, so the panel can
+    /// say when the stored one was not used.
+    private func recordTranslationBible(_ bible: FilmBible?, for id: UUID) {
+        let use = TranslationBibleUse(bible)
+        guard job(withID: id)?.translationBibleUse != use else { return }
+        updateJob(id, debouncePersist: true) { $0.translationBibleUse = use }
     }
 
     private func finishTranslation(_ segments: [TranscriptionSegment], summary: String?, for id: UUID) {

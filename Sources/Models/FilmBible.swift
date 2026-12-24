@@ -260,3 +260,14 @@ enum FilmBibleAudio {
         return nil
     }
 }
+
+/// What the latest translation pass was given: no bible, or the bible
+/// created at this instant (a bible's createdAt is its identity on a job).
+enum TranslationBibleUse: Codable, Hashable {
+    case noBible
+    case bible(createdAt: Date)
+
+    init(_ bible: FilmBible?) {
+        self = bible.map { .bible(createdAt: $0.createdAt) } ?? .noBible
+    }
+}

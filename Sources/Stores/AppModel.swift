@@ -3335,11 +3335,6 @@ final class AppModel: ObservableObject {
 
     // MARK: - Film bible
 
-    /// Whether a stored bible must be rebuilt for a pass over `cueCount`
-    /// cues. During streaming the transcript grows a batch at a time, so a
-    /// bible is rebuilt only when the transcript has quadrupled, and once
-    /// more when transcription has finished; otherwise every pass would pay
-    /// for a whole-transcript request.
     /// Whether a translation pass over `passCueCount` cues sees the finished
     /// transcript. Not just "has a transcript": a re-transcription keeps the
     /// old one until it finishes, and a streamed pass can still be queued
@@ -3348,6 +3343,11 @@ final class AppModel: ObservableObject {
         job.status != .transcribing && !job.transcriptSegments.isEmpty && job.transcriptSegments.count == passCueCount
     }
 
+    /// Whether a stored bible must be rebuilt for a pass over `cueCount`
+    /// cues. During streaming the transcript grows a batch at a time, so a
+    /// bible is rebuilt only when the transcript has quadrupled, and once
+    /// more when transcription has finished; otherwise every pass would pay
+    /// for a whole-transcript request.
     nonisolated static func filmBibleNeedsRebuild(_ bible: FilmBible, cueCount: Int, transcriptComplete: Bool) -> Bool {
         if bible.covers(cueCount: cueCount, targetLanguage: bible.targetLanguage) { return false }
         return transcriptComplete || cueCount >= bible.sourceCueCount * 4

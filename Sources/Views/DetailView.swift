@@ -372,8 +372,8 @@ struct DetailView: View {
             } else {
                 VStack(alignment: .leading, spacing: 10) {
                     ImportedSubtitleBanner(model: model, slot: .translation)
-                    if let bible = model.currentJob?.filmBible, !bible.isEmpty {
-                        FilmBibleView(bible: bible)
+                    if let job = model.currentJob, let bible = job.filmBible, !bible.isEmpty {
+                        FilmBibleView(bible: bible, usedByTranslation: !job.filmBibleUnusedByTranslation)
                             .padding(.horizontal, 20)
                     }
                     segmentList(segments: model.displayTranslatedSegments, slot: .translation, onEdit: model.updateTranslatedSegment)

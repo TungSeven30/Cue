@@ -153,9 +153,21 @@ struct TranscriptionJob: Codable, Identifiable, Hashable {
     /// The translation exactly as the last translation run produced it.
     /// Same rules as `machineTranscriptSegments`.
     var machineTranslatedSegments: [TranscriptionSegment]?
-    /// The whole-film brief the last translation used. Cleared whenever the
+    /// The whole-film brief built for this transcript. Cleared whenever the
     /// transcript is replaced, since it describes that transcript.
     var filmBible: FilmBible?
+    /// Which bible, if any, the pass that produced the translation on screen
+    /// was given. nil means not recorded (jobs translated before this was
+    /// kept), which the panel treats as "used" rather than guess.
+    var translationBibleUse: TranslationBibleUse?
+
+    /// True when a stored bible is on screen but the latest translation pass
+    /// ran without it, or with a different one, so the panel can say so.
+    var filmBibleUnusedByTranslation: Bool {
+        guard let filmBible, let translationBibleUse else { return false }
+        if case .bible(let createdAt) = translationBibleUse, createdAt == filmBible.createdAt { return false }
+        return true
+    }
 
     var sourceURL: URL {
         // .notDirectory skips the lstat that URL(fileURLWithPath:) performs to
@@ -200,6 +212,7 @@ struct TranscriptionJob: Codable, Identifiable, Hashable {
         self.machineTranscriptSegments = nil
         self.machineTranslatedSegments = nil
         self.filmBible = nil
+        self.translationBibleUse = nil
     }
 
     init(from decoder: Decoder) throws {
@@ -233,6 +246,7 @@ struct TranscriptionJob: Codable, Identifiable, Hashable {
         machineTranscriptSegments = try container.decodeIfPresent([TranscriptionSegment].self, forKey: .machineTranscriptSegments)
         machineTranslatedSegments = try container.decodeIfPresent([TranscriptionSegment].self, forKey: .machineTranslatedSegments)
         filmBible = try container.decodeIfPresent(FilmBible.self, forKey: .filmBible)
+        translationBibleUse = try container.decodeIfPresent(TranslationBibleUse.self, forKey: .translationBibleUse)
     }
 
     func importedSource(for slot: SubtitleSidecarScanner.Slot) -> ImportedSubtitleSource? {

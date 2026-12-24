@@ -115,6 +115,9 @@ final class AppModel: ObservableObject {
     /// Jobs whose listening pass failed this run; they keep the text-only
     /// bible instead of uploading the audio again on every pass.
     private var filmBibleListeningFailed: Set<UUID> = []
+    /// The bible the in-flight translation pass was given, per job, until
+    /// that pass's cues land (see recordTranslationBible).
+    private var pendingTranslationBible: [UUID: TranslationBibleUse] = [:]
 
     /// A failed bible build: how many cues it saw, and whether the transcript
     /// was finished, so a failure on a streamed batch still lets the final
@@ -2204,6 +2207,7 @@ final class AppModel: ObservableObject {
         jobs[index].filmBible = nil
         filmBibleFailedAt[jobID] = nil
         filmBibleListeningFailed.remove(jobID)
+        pendingTranslationBible[jobID] = nil
         if canResumeTranscription {
             jobs[index].translatedSegments = []
             // Keep partialTranslatedSegments so progressive translation can resume.
@@ -2274,6 +2278,7 @@ final class AppModel: ObservableObject {
                         transcriptComplete: transcriptComplete
                     )
                     try Task.checkCancellation()
+                    self.recordTranslationBible(bible, for: jobID)
                     return try await self.translationService.translate(
                         segments: segments,
                         sourceLanguage: resolved.sourceLanguage,
@@ -2546,6 +2551,7 @@ final class AppModel: ObservableObject {
         updateProcessingActivity()
         filmBibleFailedAt[jobID] = nil
         filmBibleListeningFailed.remove(jobID)
+        pendingTranslationBible[jobID] = nil
         translationTask = Task { [self] in
             do {
                 let credentials = makeCredentials(for: resolved.openAIModel)
@@ -2557,6 +2563,7 @@ final class AppModel: ObservableObject {
                     transcriptComplete: true
                 )
                 try Task.checkCancellation()
+                recordTranslationBible(bible, for: jobID)
                 let result = try await translationService.translate(
                     segments: segments,
                     sourceLanguage: resolved.sourceLanguage,
@@ -2960,6 +2967,7 @@ final class AppModel: ObservableObject {
                 job.translatedSegments = aligned
                 job.importedTranslationSource = translation.source
                 job.machineTranslatedSegments = nil
+                job.translationBibleUse = TranslationBibleUse.noBible
                 // Both slots filled: there is no work left, so leave the
                 // queue rather than sit there waiting to be re-translated.
                 job.status = .translationComplete
@@ -3112,6 +3120,8 @@ final class AppModel: ObservableObject {
             case .translation:
                 job.translatedSegments = segments
                 job.machineTranslatedSegments = nil
+                // A file was not translated with the stored bible.
+                job.translationBibleUse = TranslationBibleUse.noBible
                 job.importedTranslationSource = source
                 job.status = .translationComplete
             }
@@ -3542,8 +3552,17 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Notes which bible this translation pass was given. It reaches the job
+    /// only in finishTranslation, when this pass's cues replace the ones on
+    /// screen, so a failed or cancelled rerun cannot relabel the old output.
+    private func recordTranslationBible(_ bible: FilmBible?, for id: UUID) {
+        pendingTranslationBible[id] = TranslationBibleUse(bible)
+    }
+
     private func finishTranslation(_ segments: [TranscriptionSegment], summary: String?, for id: UUID) {
+        let bibleUse = pendingTranslationBible.removeValue(forKey: id)
         updateJob(id) { job in
+            if let bibleUse { job.translationBibleUse = bibleUse }
             job.translatedSegments = segments
             job.partialTranslatedSegments = []
             job.machineTranslatedSegments = segments

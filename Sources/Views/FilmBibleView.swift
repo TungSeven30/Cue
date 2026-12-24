@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// The film bible the last translation used, collapsed to one line above the
+/// The job's stored film bible, collapsed to one line above the
 /// Translation tab's cues. Expanded, it lists characters, forms of address,
 /// and terms, so a wrong pronoun can be traced to the brief that caused it.
 struct FilmBibleView: View {
     let bible: FilmBible
+    /// False when the latest translation pass ran without this bible.
+    var usedByTranslation = true
     @ViewState private var isExpanded = false
 
     var body: some View {
@@ -31,7 +33,7 @@ struct FilmBibleView: View {
             }
             .frame(maxHeight: 220)
         } label: {
-            Label(Self.summary(for: bible), systemImage: "book.closed")
+            Label(Self.summary(for: bible, usedByTranslation: usedByTranslation), systemImage: "book.closed")
                 .cueFont(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -51,12 +53,13 @@ struct FilmBibleView: View {
         }
     }
 
-    static func summary(for bible: FilmBible) -> String {
+    static func summary(for bible: FilmBible, usedByTranslation: Bool = true) -> String {
         let characters = bible.characters.count == 1 ? "1 character" : "\(bible.characters.count) characters"
         let pairs = bible.addressPairs.count == 1 ? "1 form of address" : "\(bible.addressPairs.count) forms of address"
         let terms = bible.terms.count == 1 ? "1 term" : "\(bible.terms.count) terms"
         let heard = bible.listened ? " · heard the audio" : ""
-        return "Film bible: \(characters), \(pairs), \(terms)\(heard)"
+        let unused = usedByTranslation ? "" : " · not used by the latest translation"
+        return "Film bible: \(characters), \(pairs), \(terms)\(heard)\(unused)"
     }
 
     static func characterRow(_ character: FilmBible.Character) -> String {

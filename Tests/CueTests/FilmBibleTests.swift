@@ -165,6 +165,35 @@ import Testing
         #expect(!AppModel.transcriptIsComplete(job, passCueCount: 0))
     }
 
+    @Test @MainActor func panelFlagsABibleTheLatestTranslationDidNotUse() throws {
+        let suiteName = "film-bible-use-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let settings = AppSettingsStore(defaults: defaults, readSecret: { _ in nil }, writeSecret: { _, _ in true })
+        var job = TranscriptionJob(sourceURL: URL(fileURLWithPath: "/tmp/film.mkv"), settings: settings)
+        let bible = sampleBible()
+
+        job.translationBibleUse = .noBible
+        #expect(!job.filmBibleUnusedByTranslation, "no stored bible, nothing to flag")
+        job.filmBible = bible
+        job.translationBibleUse = nil
+        #expect(!job.filmBibleUnusedByTranslation, "not recorded (older job) reads as used")
+        job.translationBibleUse = TranslationBibleUse(bible)
+        #expect(!job.filmBibleUnusedByTranslation)
+        job.translationBibleUse = TranslationBibleUse(nil)
+        #expect(job.filmBibleUnusedByTranslation)
+        job.translationBibleUse = .bible(createdAt: bible.createdAt.addingTimeInterval(60))
+        #expect(job.filmBibleUnusedByTranslation, "a different bible than the one shown")
+
+        job.translationBibleUse = .noBible
+        let decoded = try JSONDecoder().decode(TranscriptionJob.self, from: JSONEncoder().encode(job))
+        #expect(decoded.translationBibleUse == .noBible)
+        #expect(decoded.filmBibleUnusedByTranslation)
+        job.translationBibleUse = TranslationBibleUse(bible)
+        let used = try JSONDecoder().decode(TranscriptionJob.self, from: JSONEncoder().encode(job))
+        #expect(!used.filmBibleUnusedByTranslation)
+    }
+
     // MARK: Prompts
 
     @Test func vietnameseInstructionsNamePronounPairs() {
@@ -310,6 +339,8 @@ import Testing
             createdAt: Date(timeIntervalSince1970: 0)
         )
         #expect(FilmBibleView.summary(for: bible) == "Film bible: 1 character, 0 forms of address, 2 terms")
+        let unused = FilmBibleView.summary(for: bible, usedByTranslation: false)
+        #expect(unused == "Film bible: 1 character, 0 forms of address, 2 terms · not used by the latest translation")
         #expect(FilmBibleView.characterRow(bible.characters[0]) == "健二 → Kenji (male): brother")
         let pair = FilmBible.AddressPair(speaker: "A", listener: "B", speakerSelf: "em", listenerTerm: "anh", note: "")
         #expect(FilmBibleView.addressRow(pair) == "A → B: em / anh")

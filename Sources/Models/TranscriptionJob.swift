@@ -156,9 +156,9 @@ struct TranscriptionJob: Codable, Identifiable, Hashable {
     /// The whole-film brief built for this transcript. Cleared whenever the
     /// transcript is replaced, since it describes that transcript.
     var filmBible: FilmBible?
-    /// Which bible, if any, the most recent translation pass was given. nil
-    /// means not recorded (jobs translated before this was kept), which the
-    /// panel treats as "used" rather than guess.
+    /// Which bible, if any, the pass that produced the translation on screen
+    /// was given. nil means not recorded (jobs translated before this was
+    /// kept), which the panel treats as "used" rather than guess.
     var translationBibleUse: TranslationBibleUse?
 
     /// True when a stored bible is on screen but the latest translation pass

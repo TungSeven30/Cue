@@ -145,6 +145,14 @@ struct TranscriptionJob: Codable, Identifiable, Hashable {
     /// placement runs: every hydrated or newly added job is assigned one, so
     /// histories written before folders existed simply decode as nil.
     var folderID: UUID?
+    /// The transcript exactly as the last transcription run produced it,
+    /// frozen before any hand edit, so `SubtitleEditStats` can measure how
+    /// much a person changed. nil when the transcript came from a subtitle
+    /// file, or for jobs finished before baselines were kept.
+    var machineTranscriptSegments: [TranscriptionSegment]?
+    /// The translation exactly as the last translation run produced it.
+    /// Same rules as `machineTranscriptSegments`.
+    var machineTranslatedSegments: [TranscriptionSegment]?
 
     var sourceURL: URL {
         // .notDirectory skips the lstat that URL(fileURLWithPath:) performs to
@@ -186,6 +194,8 @@ struct TranscriptionJob: Codable, Identifiable, Hashable {
         self.importedTranscriptSource = nil
         self.importedTranslationSource = nil
         self.folderID = nil
+        self.machineTranscriptSegments = nil
+        self.machineTranslatedSegments = nil
     }
 
     init(from decoder: Decoder) throws {
@@ -216,6 +226,8 @@ struct TranscriptionJob: Codable, Identifiable, Hashable {
         importedTranscriptSource = try container.decodeIfPresent(ImportedSubtitleSource.self, forKey: .importedTranscriptSource)
         importedTranslationSource = try container.decodeIfPresent(ImportedSubtitleSource.self, forKey: .importedTranslationSource)
         folderID = try container.decodeIfPresent(UUID.self, forKey: .folderID)
+        machineTranscriptSegments = try container.decodeIfPresent([TranscriptionSegment].self, forKey: .machineTranscriptSegments)
+        machineTranslatedSegments = try container.decodeIfPresent([TranscriptionSegment].self, forKey: .machineTranslatedSegments)
     }
 
     func importedSource(for slot: SubtitleSidecarScanner.Slot) -> ImportedSubtitleSource? {

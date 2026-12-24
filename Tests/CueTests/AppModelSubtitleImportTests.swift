@@ -439,6 +439,43 @@ struct AppModelSubtitleImportTests {
         #expect(model.jobs.first?.importedTranscriptSource?.fileName == "elsewhere.srt")
     }
 
+    @Test func editStatsCompareAgainstTheMachineBaselineAndALoadedFileClearsIt() async throws {
+        let fixture = try await makeFixture(sidecars: [])
+        defer { fixture.model.flushPendingWork(); fixture.cleanUp() }
+        let model = fixture.model
+        model.addVideos(urls: [fixture.mediaURL])
+        let id = try #require(model.currentJob?.id)
+        try await waitForAdoption(model, jobID: id)
+
+        let machine = [
+            TranscriptionSegment(id: 1, start: 1, end: 2, text: "Xin chao"),
+            TranscriptionSegment(id: 2, start: 3, end: 4, text: "Cảm ơn"),
+        ]
+        model.jobs[0].transcriptSegments = machine
+        model.jobs[0].machineTranscriptSegments = machine
+        model.jobs[0].status = .transcriptionComplete
+        #expect(model.editStats(for: .transcript)?.hasEdits == false)
+        #expect(model.editStats(for: .translation) == nil, "No translation baseline yet")
+
+        model.updateTranscriptSegment(machine[0], text: "Xin chào")
+        let stats = try #require(model.editStats(for: .transcript))
+        #expect(stats.changedCues == 1)
+        #expect(stats.characterEdits == 1)
+        #expect(model.jobs[0].machineTranscriptSegments == machine, "Editing never touches the baseline")
+
+        // An empty slot skips the "Replace the Transcript?" alert, whose
+        // runModal would block the main thread for the rest of the run. The
+        // baseline is still there, so the load is what has to clear it.
+        model.jobs[0].transcriptSegments = []
+        let url = fixture.baseURL.appendingPathComponent("manual.srt")
+        try Data(Self.srt.utf8).write(to: url)
+        let document = try SubtitleImporter.importFile(at: url, backingUp: false)
+        await model.applySubtitleLoad(.init(id: UUID(), document: document, job: model.currentJob), to: .transcript)
+        #expect(model.jobs[0].transcriptSegments.map(\.text) == ["Hello", "World"])
+        #expect(model.jobs[0].machineTranscriptSegments == nil)
+        #expect(model.editStats(for: .transcript) == nil)
+    }
+
     // The queued variant of the same sequence: applySubtitleLoad leaves an
     // auto-started job .queued when translation is configured, so the status
     // alone cannot distinguish it from an untouched job — the filled slot can.

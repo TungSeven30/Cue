@@ -396,7 +396,8 @@ struct DetailView: View {
                     activeSegmentID: model.isPlayerVisible ? playerController.activeSegmentID : nil,
                     onEdit: onEdit,
                     onSeek: model.isPlayerVisible ? { playerController.seek(to: $0.start) } : nil,
-                    onEditBatch: { model.updateSubtitleSegments($0, slot: slot) }
+                    onEditBatch: { model.updateSubtitleSegments($0, slot: slot) },
+                    editStats: model.editStats(for: slot)
                 )
                 .padding(20)
             }

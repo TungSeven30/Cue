@@ -103,6 +103,10 @@ final class AppModel: ObservableObject {
     /// Memoised quality warnings for the displayed transcript/translation;
     /// see SubtitleWarningCache for why per-render recomputation was O(n²).
     private let warningCache = SubtitleWarningCache()
+    /// Last edit-stats result per job and slot. Every edit goes through
+    /// updateJob, which stamps updatedAt, so (updatedAt, counts) proves the
+    /// cached comparison still describes the job.
+    private var editStatsCache: [SubtitleWarningCache.Key: (stamp: EditStatsStamp, stats: SubtitleEditStats?)] = [:]
     private let watchLedger: WatchFolderLedger
     private lazy var watchCoordinator = WatchFolderCoordinator(
         makeService: { [weak self] id in
@@ -879,6 +883,7 @@ final class AppModel: ObservableObject {
         for id in ids {
             jobRepository.delete(id)
             warningCache.invalidate(jobID: id)
+            editStatsCache = editStatsCache.filter { $0.key.jobID != id }
         }
     }
 
@@ -2177,6 +2182,8 @@ final class AppModel: ObservableObject {
             detail: canResumeTranscription ? "Resuming transcription." : "Starting transcription.",
             fraction: 0
         )
+        // The translation is cleared below, so its baseline goes with it.
+        jobs[index].machineTranslatedSegments = nil
         if canResumeTranscription {
             jobs[index].translatedSegments = []
             // Keep partialTranslatedSegments so progressive translation can resume.
@@ -2889,6 +2896,9 @@ final class AppModel: ObservableObject {
             if let transcript = result.transcript {
                 job.transcriptSegments = transcript.segments
                 job.importedTranscriptSource = transcript.source
+                // A file is not machine output: there is no baseline to edit against.
+                job.machineTranscriptSegments = nil
+                job.machineTranslatedSegments = nil
                 // Nothing ran, so the transcription clock stays unset.
                 job.progress = JobProgress(stage: .complete, detail: "Loaded existing subtitles.", fraction: 1)
                 job.status = wasQueued && translationReady ? .queued : .transcriptionComplete
@@ -2905,6 +2915,7 @@ final class AppModel: ObservableObject {
                 }
                 job.translatedSegments = aligned
                 job.importedTranslationSource = translation.source
+                job.machineTranslatedSegments = nil
                 // Both slots filled: there is no work left, so leave the
                 // queue rather than sit there waiting to be re-translated.
                 job.status = .translationComplete
@@ -3040,6 +3051,8 @@ final class AppModel: ObservableObject {
                 job.translatedSegments = []
                 job.partialTranslatedSegments = []
                 job.partialTranscriptSegments = []
+                job.machineTranscriptSegments = nil
+                job.machineTranslatedSegments = nil
                 job.importedTranslationSource = nil
                 job.summary = nil
                 job.transcriptionResumeThrough = 0
@@ -3053,6 +3066,7 @@ final class AppModel: ObservableObject {
                 job.progress = JobProgress(stage: .complete, detail: "Loaded existing subtitles.", fraction: 1)
             case .translation:
                 job.translatedSegments = segments
+                job.machineTranslatedSegments = nil
                 job.importedTranslationSource = source
                 job.status = .translationComplete
             }
@@ -3251,6 +3265,34 @@ final class AppModel: ObservableObject {
         return warningCache.warnings(for: segments, key: SubtitleWarningCache.Key(jobID: jobID, slot: slot))
     }
 
+    struct EditStatsStamp: Equatable {
+        let updatedAt: Date
+        let baselineCount: Int
+        let currentCount: Int
+    }
+
+    /// How much the selected job's transcript or translation was edited by
+    /// hand since its run finished. nil while a run is in flight, when the
+    /// list came from a subtitle file, or for jobs that predate baselines.
+    func editStats(for slot: SubtitleSidecarScanner.Slot) -> SubtitleEditStats? {
+        guard let job = currentJob else { return nil }
+        return editStats(for: job, slot: slot)
+    }
+
+    func editStats(for job: TranscriptionJob, slot: SubtitleSidecarScanner.Slot) -> SubtitleEditStats? {
+        let baseline = slot == .transcript ? job.machineTranscriptSegments : job.machineTranslatedSegments
+        let current = slot == .transcript ? job.transcriptSegments : job.translatedSegments
+        guard let baseline, !baseline.isEmpty, !current.isEmpty, !job.status.isRunning else { return nil }
+        let key = SubtitleWarningCache.Key(jobID: job.id, slot: slot)
+        let stamp = EditStatsStamp(updatedAt: job.updatedAt, baselineCount: baseline.count, currentCount: current.count)
+        if let cached = editStatsCache[key], cached.stamp == stamp {
+            return cached.stats
+        }
+        let stats = SubtitleEditStats.compare(baseline: baseline, current: current)
+        editStatsCache[key] = (stamp, stats)
+        return stats
+    }
+
     /// Change key for the player overlay and highlight. Every mutation that
     /// reaches a job goes through updateJob, which stamps updatedAt, and the
     /// counts catch the direct clears at run start, so this is a superset of
@@ -3280,6 +3322,9 @@ final class AppModel: ObservableObject {
             job.partialTranscriptSegments = []
             job.transcriptionResumeThrough = 0
             job.translatedSegments = []
+            // Frozen before any edit so the post-edit rate has a baseline.
+            job.machineTranscriptSegments = result.segments
+            job.machineTranslatedSegments = nil
             job.summary = summary
             job.status = .transcriptionComplete
             job.progress = JobProgress(stage: .complete, detail: "Transcription complete.", fraction: 1)
@@ -3291,6 +3336,7 @@ final class AppModel: ObservableObject {
         updateJob(id) { job in
             job.translatedSegments = segments
             job.partialTranslatedSegments = []
+            job.machineTranslatedSegments = segments
             job.summary = summary
             job.status = .translationComplete
             job.progress = JobProgress(stage: .complete, detail: "Translation complete.", fraction: 1)

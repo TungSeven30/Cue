@@ -7,6 +7,8 @@ struct TranscriptView: View {
     let onEdit: (TranscriptionSegment, String) -> Void
     var onSeek: ((TranscriptionSegment) -> Void)? = nil
     var onEditBatch: (([TranscriptionSegment]) -> Void)? = nil
+    /// Post-edit rate against the machine output; nil hides the badge.
+    var editStats: SubtitleEditStats? = nil
     @ViewState private var searchText = ""
     @ViewState private var replacementText = ""
     @ViewState private var warningsOnly = false
@@ -31,6 +33,13 @@ struct TranscriptView: View {
                     Label("^[\(warnings.list.count) warning](inflect: true)", systemImage: "exclamationmark.triangle.fill")
                         .cueFont(.caption)
                         .foregroundStyle(.orange)
+                }
+                if let editStats {
+                    Label(editStats.summary, systemImage: "pencil")
+                        .cueFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .help(editStats.detail)
+                        .accessibilityLabel(editStats.summary)
                 }
                 Spacer()
                 Toggle("Warnings", isOn: $warningsOnly)

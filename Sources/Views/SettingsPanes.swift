@@ -233,7 +233,9 @@ struct TranslateSettingsPane: View {
                 }
                 Stepper("Parallel chunks: \(settings.translationParallelism)", value: $settings.translationParallelism, in: 1...4)
                 Toggle("Film bible", isOn: $settings.useFilmBible)
-                    .help("Before translating, read the whole transcript once to list characters, how each pair addresses one another, and recurring terms, then give that to every chunk.")
+                    .help(
+                        "Before translating, read the whole transcript once to list characters, how each pair addresses one another, and recurring terms, then give that to every chunk."
+                    )
             } header: {
                 SettingsSectionHeader("Batching")
             } footer: {

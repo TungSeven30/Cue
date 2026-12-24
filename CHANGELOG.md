@@ -3,8 +3,28 @@
 Notable changes per release. `script/release.sh <version>` requires a section
 here for the version being released and uses it as the GitHub release notes.
 
-## 2.9.1 — 2026-10-30
+## 2.10.0 — 2026-12-24
 
+- **Film bible for translation.** Before translating, Cue reads the whole
+  transcript once and writes a brief: the characters, how each pair addresses
+  one another (for Vietnamese, pronoun pairs such as anh/em or tao/mày),
+  recurring terms, a synopsis and the register. Every chunk is translated with
+  that brief and the next few lines as look-ahead, so names and forms of
+  address stay consistent across the film. It adds one request per film. A
+  collapsed **Film bible** row above the Translation tab shows the brief, and
+  says when the latest translation didn't use it. On by default; turn it off
+  in **Settings › Translate › Film bible**. `cue translate` builds one too.
+- **The film bible can listen to the audio.** With a Google API key, once
+  transcription finishes Cue uploads the film's audio to Google's Gemini Files
+  API and builds the brief from voices as well as text, which helps it tell
+  who is speaking, their gender and rough age, and the tone of each exchange.
+  The upload is deleted right after. It costs about 230,000 audio tokens for a
+  two-hour film. On by default when a Google key is set; turn it off in
+  **Settings › Translate › Film bible listens to the audio**. If it fails, Cue
+  falls back to the text-only brief.
+- **See how much you edited.** Each job keeps the transcript and translation
+  exactly as the last run produced them, and the Transcript and Translation
+  tabs show how many cues you changed by hand since.
 - **Current cloud models in the model picker.** OpenAI: GPT-6 Astra, GPT-6.1
   Sol, GPT-6.1 Terra, GPT-6 Luna. Anthropic: Claude Fable 5.1, Opus 5.5,
   Sonnet 5.5, Haiku 5.5. Google: Gemini 4 Argon, Gemini 3.8 Flash, Gemini 3.5

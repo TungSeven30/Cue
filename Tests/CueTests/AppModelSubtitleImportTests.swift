@@ -463,10 +463,15 @@ struct AppModelSubtitleImportTests {
         #expect(stats.characterEdits == 1)
         #expect(model.jobs[0].machineTranscriptSegments == machine, "Editing never touches the baseline")
 
+        // An empty slot skips the "Replace the Transcript?" alert, whose
+        // runModal would block the main thread for the rest of the run. The
+        // baseline is still there, so the load is what has to clear it.
+        model.jobs[0].transcriptSegments = []
         let url = fixture.baseURL.appendingPathComponent("manual.srt")
         try Data(Self.srt.utf8).write(to: url)
         let document = try SubtitleImporter.importFile(at: url, backingUp: false)
         await model.applySubtitleLoad(.init(id: UUID(), document: document, job: model.currentJob), to: .transcript)
+        #expect(model.jobs[0].transcriptSegments.map(\.text) == ["Hello", "World"])
         #expect(model.jobs[0].machineTranscriptSegments == nil)
         #expect(model.editStats(for: .transcript) == nil)
     }

@@ -149,9 +149,11 @@ struct SummaryGenerationResult: Sendable {
 
 struct TranslationService: Sendable {
     private let httpClient: any HTTPClient
+    private let listeningLimits: ListeningLimits
 
-    init(httpClient: any HTTPClient = URLSessionHTTPClient()) {
+    init(httpClient: any HTTPClient = URLSessionHTTPClient(), listeningLimits: ListeningLimits = ListeningLimits()) {
         self.httpClient = httpClient
+        self.listeningLimits = listeningLimits
     }
 
     @MainActor
@@ -1160,6 +1162,29 @@ struct TranslationService: Sendable {
 
     static let geminiBaseURL = "https://generativelanguage.googleapis.com"
 
+    /// How long the listening pass waits before falling back to the
+    /// text-only bible. A request's `timeoutInterval` is an idle limit: it
+    /// restarts whenever bytes move (URLSession counts upload progress about
+    /// once per MiB written), so it catches a dead connection, never a slow
+    /// one. `total` is the wall-clock cap that catches a slow one.
+    struct ListeningLimits: Sendable {
+        /// A live upload never goes two minutes without writing a MiB.
+        var uploadIdle: TimeInterval = 120
+        /// Google sends nothing until it has listened to the whole film, so
+        /// this is its think time; shorter could cut off a healthy answer.
+        var listenIdle: TimeInterval = 600
+        /// Cleanup is best effort and must not hold up Stop or the fallback.
+        var deleteIdle: TimeInterval = 15
+        /// Processing, polling and listening, on top of the upload itself.
+        var totalBase: TimeInterval = 20 * 60
+        /// Below 1 Mbit/s up, the transcript-only bible is the better deal.
+        var minimumUploadBytesPerSecond: Double = 125_000
+
+        func total(uploadBytes: Int) -> TimeInterval {
+            totalBase + Double(uploadBytes) / minimumUploadBytesPerSecond
+        }
+    }
+
     /// Builds the bible from the transcript and the film's audio together:
     /// uploads the cached WAV to the Gemini Files API, waits for it to turn
     /// ACTIVE, sends one generateContent request with the audio and the
@@ -1181,46 +1206,74 @@ struct TranslationService: Sendable {
             throw TranslationServiceError.missingAPIKey(TranslationProvider.google.label)
         }
         let target = targetLanguage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "English" : targetLanguage
-        var file = try await uploadGeminiFile(audioURL, mimeType: "audio/wav", apiKey: apiKey)
-        do {
-            var polls = 0
-            while file.state == "PROCESSING" {
-                guard polls < maxPolls else {
-                    throw TranslationServiceError.apiError("Google took too long to process the uploaded audio.")
+        let limits = listeningLimits
+        let uploadBytes = (try? audioURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let total = limits.total(uploadBytes: uploadBytes)
+        return try await Self.withDeadline(
+            total,
+            message: "Google's listening pass hit its \(Int((total / 60).rounded(.up)))-minute limit."
+        ) { [self] in
+            var file = try await uploadGeminiFile(audioURL, mimeType: "audio/wav", apiKey: apiKey, idleTimeout: limits.uploadIdle)
+            do {
+                var polls = 0
+                while file.state == "PROCESSING" {
+                    guard polls < maxPolls else {
+                        throw TranslationServiceError.apiError("Google took too long to process the uploaded audio.")
+                    }
+                    polls += 1
+                    try await Task.sleep(for: pollInterval)
+                    file = try await fetchGeminiFile(named: file.name, apiKey: apiKey)
                 }
-                polls += 1
-                try await Task.sleep(for: pollInterval)
-                file = try await fetchGeminiFile(named: file.name, apiKey: apiKey)
+                guard file.state == nil || file.state == "ACTIVE" else {
+                    throw TranslationServiceError.apiError("Google could not process the uploaded audio (\(file.state ?? "unknown state")).")
+                }
+                var request = try Self.makeListeningRequest(
+                    model: model,
+                    apiKey: apiKey,
+                    systemPrompt: Self.filmBibleInstructions(sourceLanguage: sourceLanguage, targetLanguage: target, withAudio: true),
+                    audioURI: file.uri,
+                    mimeType: file.mimeType ?? "audio/wav",
+                    userText: "Transcript:\n\(Self.filmBibleTranscript(segments))"
+                )
+                request.timeoutInterval = limits.listenIdle
+                let (data, response) = try await httpClient.data(for: request)
+                guard let httpResponse = response as? HTTPURLResponse else {
+                    throw TranslationServiceError.invalidResponse
+                }
+                guard (200..<300).contains(httpResponse.statusCode) else {
+                    throw Self.classifyAPIError(provider: .google, data: data, statusCode: httpResponse.statusCode, model: model)
+                }
+                let rawText = try Self.extractOutputText(provider: .google, data: data)
+                guard let jsonData = Self.extractJSONObject(from: rawText).data(using: .utf8) else {
+                    throw TranslationServiceError.invalidResponse
+                }
+                let payload = try JSONDecoder().decode(FilmBiblePayload.self, from: jsonData)
+                await deleteGeminiFile(named: file.name, apiKey: apiKey, idleTimeout: limits.deleteIdle)
+                return payload.bible(targetLanguage: target, sourceCueCount: segments.count, model: model, heardAudio: true)
+            } catch {
+                // Google deletes uploads after 48 hours anyway; this just does it now.
+                await deleteGeminiFile(named: file.name, apiKey: apiKey, idleTimeout: limits.deleteIdle)
+                throw error
             }
-            guard file.state == nil || file.state == "ACTIVE" else {
-                throw TranslationServiceError.apiError("Google could not process the uploaded audio (\(file.state ?? "unknown state")).")
+        }
+    }
+
+    /// Runs `operation` and throws `message` once `seconds` pass, cancelling
+    /// it first; the operation's own cleanup (the delete) still runs before
+    /// this returns. Internal for tests.
+    static func withDeadline<T: Sendable>(
+        _ seconds: TimeInterval,
+        message: String,
+        _ operation: @escaping @Sendable () async throws -> T
+    ) async throws -> T {
+        try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask { try await operation() }
+            group.addTask {
+                try await Task.sleep(for: .seconds(seconds))
+                throw TranslationServiceError.apiError(message)
             }
-            let request = try Self.makeListeningRequest(
-                model: model,
-                apiKey: apiKey,
-                systemPrompt: Self.filmBibleInstructions(sourceLanguage: sourceLanguage, targetLanguage: target, withAudio: true),
-                audioURI: file.uri,
-                mimeType: file.mimeType ?? "audio/wav",
-                userText: "Transcript:\n\(Self.filmBibleTranscript(segments))"
-            )
-            let (data, response) = try await httpClient.data(for: request)
-            guard let httpResponse = response as? HTTPURLResponse else {
-                throw TranslationServiceError.invalidResponse
-            }
-            guard (200..<300).contains(httpResponse.statusCode) else {
-                throw Self.classifyAPIError(provider: .google, data: data, statusCode: httpResponse.statusCode, model: model)
-            }
-            let rawText = try Self.extractOutputText(provider: .google, data: data)
-            guard let jsonData = Self.extractJSONObject(from: rawText).data(using: .utf8) else {
-                throw TranslationServiceError.invalidResponse
-            }
-            let payload = try JSONDecoder().decode(FilmBiblePayload.self, from: jsonData)
-            await deleteGeminiFile(named: file.name, apiKey: apiKey)
-            return payload.bible(targetLanguage: target, sourceCueCount: segments.count, model: model, heardAudio: true)
-        } catch {
-            // Google deletes uploads after 48 hours anyway; this just does it now.
-            await deleteGeminiFile(named: file.name, apiKey: apiKey)
-            throw error
+            defer { group.cancelAll() }
+            return try await group.next()!
         }
     }
 
@@ -1238,7 +1291,7 @@ struct TranslationService: Sendable {
 
     /// Resumable upload in two requests: "start" returns an upload URL in the
     /// x-goog-upload-url header, then "upload, finalize" sends the bytes.
-    private func uploadGeminiFile(_ fileURL: URL, mimeType: String, apiKey: String) async throws -> GeminiFile {
+    private func uploadGeminiFile(_ fileURL: URL, mimeType: String, apiKey: String, idleTimeout: TimeInterval) async throws -> GeminiFile {
         let bytes = try Data(contentsOf: fileURL, options: .mappedIfSafe)
         let start = try Self.makeUploadStartRequest(
             byteCount: bytes.count,
@@ -1261,8 +1314,8 @@ struct TranslationService: Sendable {
 
         var upload = URLRequest(url: uploadURL)
         upload.httpMethod = "POST"
-        // A two-hour film is about 230 MB; give the transfer room.
-        upload.timeoutInterval = 900
+        // Idle, not total: a slow upload that keeps moving is never cut off here.
+        upload.timeoutInterval = idleTimeout
         upload.setValue("\(bytes.count)", forHTTPHeaderField: "Content-Length")
         upload.setValue("0", forHTTPHeaderField: "X-Goog-Upload-Offset")
         upload.setValue("upload, finalize", forHTTPHeaderField: "X-Goog-Upload-Command")
@@ -1295,10 +1348,11 @@ struct TranslationService: Sendable {
 
     /// Best effort: a failed delete never fails the bible. Runs detached so
     /// a Stop that cancelled the listening pass does not cancel its cleanup.
-    private func deleteGeminiFile(named name: String, apiKey: String) async {
+    private func deleteGeminiFile(named name: String, apiKey: String, idleTimeout: TimeInterval) async {
         guard let url = URL(string: "\(Self.geminiBaseURL)/v1beta/\(name)") else { return }
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
+        request.timeoutInterval = idleTimeout
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         let client = httpClient
         await Task.detached {
@@ -1339,8 +1393,6 @@ struct TranslationService: Sendable {
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        // Google reads a whole film's audio before it answers.
-        request.timeoutInterval = 600
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(

@@ -19,7 +19,7 @@ const LANGUAGES = [
 ];
 const TARGETS = ["English", "Vietnamese", "Japanese", "Chinese", "Korean", "Spanish", "French", "German",
   "Portuguese", "Brazilian Portuguese", "Italian", "Russian", "Thai", "Indonesian", "Arabic", "Hindi"];
-const MODELS = ["gpt-6.1-sol", "claude-sonnet-5", "gemini-3-flash", "openrouter/", "groq/", "cerebras/", "local/"];
+const MODELS = ["gpt-6.2-sol", "claude-sonnet-5-5", "gemini-4-hydrogen", "openrouter/", "groq/", "cerebras/", "local/"];
 
 const state = {
   jobs: new Map(),      // id -> summary

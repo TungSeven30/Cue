@@ -97,8 +97,11 @@ jobs:
 
       - name: Vulkan SDK (build-time only; users need just a GPU driver)
         shell: pwsh
+        # Pinned: the shader generator in whisper-rs-sys 0.15 crashes (MSB8066,
+        # exit -1) with SDK 1.4.370.0, so "latest" broke the build in Dec 2026.
+        # Bump this only together with a green run of this job.
         run: |
-          Invoke-WebRequest https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-sdk.exe -OutFile "$env:RUNNER_TEMP\vulkan-sdk.exe"
+          Invoke-WebRequest https://sdk.lunarg.com/sdk/download/1.4.363.1/windows/vulkan_sdk.exe -OutFile "$env:RUNNER_TEMP\vulkan-sdk.exe"
           & "$env:RUNNER_TEMP\vulkan-sdk.exe" --root C:\VulkanSDK --accept-licenses --default-answer --confirm-command install
           "VULKAN_SDK=C:\VulkanSDK" | Out-File -FilePath $env:GITHUB_ENV -Append
           "C:\VulkanSDK\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append

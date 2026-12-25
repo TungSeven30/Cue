@@ -12,7 +12,7 @@ struct GroqCerebrasProviderTests {
 
     @Test func cerebrasPrefixSelectsProviderAndDoesNotFallThroughToOpenAI() {
         #expect(TranslationProvider.infer(from: "cerebras/gpt-oss-120b") == .cerebras)
-        #expect(TranslationProvider.infer(from: "  Cerebras/gemma-4-31b ") == .cerebras)
+        #expect(TranslationProvider.infer(from: "  Cerebras/qwen-3.8-27b ") == .cerebras)
         #expect(TranslationProvider.infer(from: "cerebras-gpt") == .openai)
     }
 

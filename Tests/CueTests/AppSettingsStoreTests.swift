@@ -159,21 +159,49 @@ struct AppSettingsStoreTests {
 
     @Test func translationPresetsIncludeLatestAndFastProviders() {
         let values = Set(AppSettingPresets.translationModels.map(\.value))
-        #expect(values.contains("gpt-6-astra"))
-        #expect(values.contains("gpt-6.1-sol"))
-        #expect(values.contains("claude-fable-5-1"))
+        #expect(values.contains("gpt-6.2-astra"))
+        #expect(values.contains("gpt-6.2-sol"))
+        #expect(values.contains("gpt-6.1-terra"))
+        #expect(values.contains("gpt-6-luna"))
+        #expect(values.contains("claude-fable-5-2"))
         #expect(values.contains("claude-opus-5-5"))
         #expect(values.contains("claude-sonnet-5-5"))
         #expect(values.contains("claude-haiku-5-5"))
-        #expect(values.contains("gemini-4-argon"))
+        #expect(values.contains("gemini-4-carbon"))
+        #expect(values.contains("gemini-4-neon"))
+        #expect(values.contains("gemini-4-hydrogen"))
         #expect(values.contains("gemini-3.8-flash"))
-        #expect(values.contains("openrouter/qwen/qwen3.8-max"))
+        #expect(values.contains("gemini-3.5-flash-lite"))
+        #expect(values.contains("openrouter/qwen/qwen4-max"))
+        #expect(values.contains("openrouter/qwen/qwen4-35b-a3b"))
         #expect(values.contains("openrouter/qwen/qwen3.8-flash"))
-        #expect(values.contains("openrouter/qwen/qwen3.7-flash"))
         #expect(values.contains("groq/openai/gpt-oss-120b"))
         #expect(values.contains("groq/qwen/qwen3.8-27b"))
         #expect(values.contains("cerebras/gpt-oss-120b"))
-        #expect(values.contains("cerebras/gemma-4-31b"))
+        #expect(values.contains("cerebras/qwen-3.8-27b"))
+        #expect(!values.contains("gemini-4-argon"))
+        #expect(!values.contains("cerebras/gemma-4-31b"))
+        #expect(!values.contains("openrouter/qwen/qwen3.8-max"))
+    }
+
+    @Test func freshSettingsDefaultToGPT62Sol() {
+        let (defaults, name) = makeSuite()
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        let store = makeStore(defaults: defaults)
+        #expect(store.openAIModel == "gpt-6.2-sol")
+        #expect(defaults.string(forKey: "openAIModel") == "gpt-6.2-sol")
+    }
+
+    @Test(arguments: ["gpt-6.1-sol", "claude-fable-5-1", "gemini-4-argon", "cerebras/gemma-4-31b"])
+    func previouslySelectedModelIsNotMigrated(model: String) {
+        let (defaults, name) = makeSuite()
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        defaults.set(model, forKey: "openAIModel")
+        let store = makeStore(defaults: defaults)
+        #expect(store.openAIModel == model)
+        #expect(defaults.string(forKey: "openAIModel") == model)
     }
 
     @Test func summaryModelCanDifferFromTranslationAndPersists() {

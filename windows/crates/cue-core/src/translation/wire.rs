@@ -15,7 +15,7 @@ pub const DEFAULT_PROMPT: &str = "You are a professional subtitle translator. Tr
 Preserve meaning, tone, names, numbers, and cultural context. Keep each subtitle concise, readable, and aligned to the original timing.
 Do not add explanations, notes, censorship, markdown, or extra segments.";
 
-pub const DEFAULT_MODEL: &str = "gpt-6.1-sol";
+pub const DEFAULT_MODEL: &str = "gpt-6.2-sol";
 pub const DEFAULT_LOCAL_ENDPOINT: &str = "http://localhost:1234/v1";
 
 /// One outgoing call, independent of the HTTP library.
@@ -218,7 +218,7 @@ pub fn make_request(
                 Provider::OpenRouter => {
                     headers.push(("HTTP-Referer".into(), "https://github.com/TungSeven30/Cue".into()));
                     headers.push(("X-Title".into(), "Cue".into()));
-                    ("https://openrouter.ai/api/v1/chat/completions", "openrouter/", "openrouter/qwen/qwen3.8-max")
+                    ("https://openrouter.ai/api/v1/chat/completions", "openrouter/", "openrouter/qwen/qwen4-max")
                 }
                 Provider::Groq => ("https://api.groq.com/openai/v1/chat/completions", "groq/", "groq/openai/gpt-oss-120b"),
                 _ => ("https://api.cerebras.ai/v1/chat/completions", "cerebras/", "cerebras/gpt-oss-120b"),

@@ -229,15 +229,16 @@ import Testing
         #expect(await fake.requests(.delete).count == 1)
     }
 
-    /// Records the per-request timeouts the app sets, which a hung Google
-    /// would make the user wait out before the text-only fallback.
-    @Test func listeningRequestTimeoutsAreLong() async throws {
+    /// Records the per-request idle timeouts the app sets, which a hung
+    /// Google would make the user wait out before the text-only fallback.
+    @Test func listeningRequestIdleTimeouts() async throws {
         let audio = try temporaryAudio()
         defer { try? FileManager.default.removeItem(at: audio) }
         let fake = FakeGemini(script: .japanese)
         _ = try await listen(fake, .japanese, audio: audio)
-        #expect(await fake.requests(.uploadBytes).first?.timeoutInterval == 900)
+        #expect(await fake.requests(.uploadBytes).first?.timeoutInterval == 120)
         #expect(await fake.requests(.listen).first?.timeoutInterval == 600)
+        #expect(await fake.requests(.delete).first?.timeoutInterval == 15)
         print(
             "STRESS timeouts upload=\(await fake.requests(.uploadBytes).first?.timeoutInterval ?? -1)s listen=\(await fake.requests(.listen).first?.timeoutInterval ?? -1)s"
         )
@@ -261,7 +262,13 @@ private actor NoDiagnostics: EnvironmentDiagnosing {
 
     /// Runs one translation through AppModel with a dummy key for every
     /// provider and the job's audio already in Cue's audio cache.
-    func run(script: InventedScript, useBible: Bool, listens: Bool, overrides: [FakeGemini.Route: FakeGemini.Reply] = [:]) async throws -> Outcome {
+    func run(
+        script: InventedScript,
+        useBible: Bool,
+        listens: Bool,
+        overrides: [FakeGemini.Route: FakeGemini.Reply] = [:],
+        limits: TranslationService.ListeningLimits = .init()
+    ) async throws -> Outcome {
         let suiteName = "stress-app-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(suiteName, isDirectory: true)
@@ -293,7 +300,7 @@ private actor NoDiagnostics: EnvironmentDiagnosing {
             settings: settings,
             jobStore: JobStore(baseURL: base),
             diagnosticsService: NoDiagnostics(),
-            translationService: TranslationService(httpClient: fake)
+            translationService: TranslationService(httpClient: fake, listeningLimits: limits)
         )
         await model.hydration()
         model.addVideos(urls: [media])
@@ -355,6 +362,19 @@ private actor NoDiagnostics: EnvironmentDiagnosing {
         #expect(outcome.routes.filter { $0 == .textBible }.count == 1)
         #expect(outcome.job.filmBible?.listened == false)
         #expect(outcome.job.log.contains("Listening pass skipped"))
+        #expect(outcome.job.status == .translationComplete, "\(outcome.job.log)")
+    }
+
+    /// A listening pass that runs past its total limit falls back to the
+    /// text-only bible and the translation still finishes.
+    @Test func aListenPastTheTotalLimitFallsBackToTheTextBible() async throws {
+        var limits = TranslationService.ListeningLimits()
+        limits.totalBase = 0.3
+        let outcome = try await run(script: .korean, useBible: true, listens: true, overrides: [.listen: .hang], limits: limits)
+        #expect(outcome.routes.filter { $0 == .delete }.count == 1)
+        #expect(outcome.routes.filter { $0 == .textBible }.count == 1)
+        #expect(outcome.job.filmBible?.listened == false)
+        #expect(outcome.job.log.contains("Listening pass skipped: Google's listening pass hit its"))
         #expect(outcome.job.status == .translationComplete, "\(outcome.job.log)")
     }
 

@@ -135,8 +135,11 @@ actor FakeGemini: HTTPClient {
         case normal
         case raw(status: Int, body: Data, headers: [String: String] = [:])
         case fail(URLError.Code)
-        /// Never answers; only a cancel or the test's timeout ends it.
+        /// Sends nothing. Like URLSession, fails after the request's idle
+        /// `timeoutInterval`; a cancel ends it sooner.
         case hang
+        /// Answers normally after a delay, like a slow but healthy server.
+        case slow(Duration)
     }
 
     static let host = "generativelanguage.googleapis.com"
@@ -176,8 +179,11 @@ actor FakeGemini: HTTPClient {
         case .fail(let code):
             throw URLError(code)
         case .hang:
-            try await Task.sleep(for: .seconds(3600))
+            try await Task.sleep(for: .seconds(request.timeoutInterval))
             throw URLError(.timedOut)
+        case .slow(let delay):
+            try await Task.sleep(for: delay)
+            return try respond(normally: route, to: request)
         }
     }
 

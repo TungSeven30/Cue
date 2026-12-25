@@ -59,9 +59,13 @@ import Testing
     func aHangAtAnyStageEndsQuicklyAndCleansUp(route: FakeGemini.Route) async throws {
         let file = try audio()
         defer { try? FileManager.default.removeItem(at: file) }
+        let hasOwnIdle = route == .uploadBytes || route == .listen
+        var limits = Self.tiny
+        // With its own 0.2 s idle limit, a 60 s total leaves the idle limit as the only one that can fire.
+        if hasOwnIdle { limits.totalBase = 60 }
         let fake = FakeGemini(script: .japanese, overrides: [route: .hang], initialState: "PROCESSING")
-        let error = await #expect(throws: (any Error).self) { _ = try await listen(fake, limits: Self.tiny, audio: file) }
-        if route == .uploadBytes || route == .listen {
+        let error = await #expect(throws: (any Error).self) { _ = try await listen(fake, limits: limits, audio: file) }
+        if hasOwnIdle {
             #expect((error as? URLError)?.code == .timedOut, "\(String(describing: error))")
         } else {
             #expect(error?.localizedDescription.contains("1-minute limit") == true, "\(String(describing: error))")

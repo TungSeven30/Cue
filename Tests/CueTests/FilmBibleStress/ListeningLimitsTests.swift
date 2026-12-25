@@ -6,6 +6,8 @@ import Testing
 /// The listening pass's waits, against `FakeGemini` with limits shrunk to
 /// fractions of a second. `.hang` fails after the request's idle timeout the
 /// way URLSession does; `.slow` is a server that is slow but still answering.
+/// Tests check which limit fired, not wall time: CI runs the whole suite in
+/// parallel and can delay a sub-second sleep by more than ten seconds.
 @Suite struct ListeningLimitsTests {
     private static let key = "dummy-google-key-not-real"
 
@@ -48,19 +50,22 @@ import Testing
         #expect(limits.total(uploadBytes: 0) == 1_200)
     }
 
-    /// A stage that sends nothing ends the pass quickly with an error the
-    /// caller treats as "use the text-only bible" (not a cancellation), and
-    /// the upload is deleted whenever Google had created it.
+    /// A stage that sends nothing ends the pass with an error the caller
+    /// treats as "use the text-only bible" (not a cancellation), and the
+    /// upload is deleted whenever Google had created it. Upload and listen
+    /// have their own idle limit; upload start and poll keep URLSession's
+    /// 60 s default, so the total limit must be what ends them.
     @Test(arguments: [FakeGemini.Route.uploadStart, .uploadBytes, .poll, .listen])
     func aHangAtAnyStageEndsQuicklyAndCleansUp(route: FakeGemini.Route) async throws {
         let file = try audio()
         defer { try? FileManager.default.removeItem(at: file) }
         let fake = FakeGemini(script: .japanese, overrides: [route: .hang], initialState: "PROCESSING")
-        let started = ContinuousClock.now
         let error = await #expect(throws: (any Error).self) { _ = try await listen(fake, limits: Self.tiny, audio: file) }
-        #expect(ContinuousClock.now - started < .seconds(3))
-        #expect(!(error is CancellationError))
-        #expect((error as? URLError)?.code != .cancelled)
+        if route == .uploadBytes || route == .listen {
+            #expect((error as? URLError)?.code == .timedOut, "\(String(describing: error))")
+        } else {
+            #expect(error?.localizedDescription.contains("1-minute limit") == true, "\(String(describing: error))")
+        }
         let fileExisted = route == .poll || route == .listen
         #expect(await fake.requests(.delete).count == (fileExisted ? 1 : 0))
     }
@@ -73,7 +78,7 @@ import Testing
         let file = try audio()
         defer { try? FileManager.default.removeItem(at: file) }
         var limits = Self.tiny
-        limits.totalBase = 5
+        limits.totalBase = 60
         let fake = FakeGemini(script: .japanese, overrides: [.uploadBytes: .slow(.milliseconds(500))])
         let bible = try await listen(fake, limits: limits, audio: file)
         #expect(bible.listened)
@@ -86,10 +91,8 @@ import Testing
         defer { try? FileManager.default.removeItem(at: file) }
         var limits = Self.tiny
         limits.totalBase = 0.3
-        let fake = FakeGemini(script: .japanese, overrides: [route: .slow(.seconds(30))])
-        let started = ContinuousClock.now
+        let fake = FakeGemini(script: .japanese, overrides: [route: .slow(.seconds(600))])
         let error = await #expect(throws: TranslationServiceError.self) { _ = try await listen(fake, limits: limits, audio: file) }
-        #expect(ContinuousClock.now - started < .seconds(3))
         #expect(error?.localizedDescription.contains("1-minute limit") == true, "\(String(describing: error))")
         #expect(await fake.requests(.delete).count == (route == .listen ? 1 : 0))
     }
@@ -100,7 +103,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: file) }
         var limits = Self.tiny
         limits.totalBase = 0.1
-        limits.minimumUploadBytesPerSecond = 64  // the 64-byte file earns 1 s more
+        limits.minimumUploadBytesPerSecond = 1  // the 64-byte file earns 64 s more
         let fake = FakeGemini(script: .japanese, overrides: [.uploadBytes: .slow(.milliseconds(500))])
         let bible = try await listen(fake, limits: limits, audio: file)
         #expect(bible.listened)
@@ -120,7 +123,7 @@ import Testing
         let started = ContinuousClock.now
         task.cancel()
         await #expect(throws: (any Error).self) { _ = try await task.value }
-        #expect(ContinuousClock.now - started < .seconds(2))
+        #expect(ContinuousClock.now - started < .seconds(30), "waited out the 60 s listen hang")
         #expect(await fake.requests(.delete).count == 1)
     }
 

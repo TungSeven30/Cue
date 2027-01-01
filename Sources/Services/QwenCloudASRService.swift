@@ -69,9 +69,12 @@ struct QwenCloudASRService: Sendable {
             maxChunk: request.planning.maxChunk,
             firstTarget: request.planning.firstTarget
         )
-        let pending = Self.splitOversized(
-            TranscriptionChunkPlanner.pendingChunks(planned, resumeThrough: request.resumeThrough),
-            maxChunk: request.planning.maxChunk
+        // Split before the resume filter: each hard-cut piece reports its own
+        // end through onChunkComplete, so filtering first would resend (and
+        // rebill) the pieces of a long chunk that already finished.
+        let pending = TranscriptionChunkPlanner.pendingChunks(
+            Self.splitOversized(planned, maxChunk: request.planning.maxChunk),
+            resumeThrough: request.resumeThrough
         )
         guard !pending.isEmpty else { return [] }
 
@@ -454,13 +457,14 @@ struct QwenCloudCredentials: Sendable, Equatable {
             base = "https://\(trimmed).ap-southeast-1.maas.aliyuncs.com"
         }
         while base.hasSuffix("/") { base.removeLast() }
-        if base.hasSuffix(generationPath) {
-            return URL(string: base)
+        if !base.hasSuffix(generationPath) {
+            if let range = base.range(of: "/api/v1") {
+                base = String(base[..<range.lowerBound])
+            }
+            base += generationPath
         }
-        if let range = base.range(of: "/api/v1") {
-            base = String(base[..<range.lowerBound])
-        }
-        guard let url = URL(string: base + generationPath), url.scheme == "https", url.host != nil else {
+        // The bearer key rides on this URL, so only HTTPS is ever accepted.
+        guard let url = URL(string: base), url.scheme?.lowercased() == "https", url.host != nil else {
             return nil
         }
         return url

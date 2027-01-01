@@ -24,6 +24,9 @@ import Testing
     @Test func emptyOrInsecureEndpointsAreRejected() {
         #expect(QwenCloudCredentials.generationURL(for: "   ") == nil)
         #expect(QwenCloudCredentials.generationURL(for: "http://example.com") == nil)
+        #expect(
+            QwenCloudCredentials.generationURL(
+                for: "http://ws-1.ap-southeast-1.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation") == nil)
     }
 
     // MARK: Request
@@ -208,6 +211,26 @@ import Testing
             resumed, onProgress: { _, _ in }, onSegments: { _ in }, onChunkComplete: { _ in })
         #expect(tail.map(\.id) == [2])
         #expect(await resumeClient.capturedRequests().count == 1)
+    }
+
+    @Test func resumeInsideAHardCutChunkSkipsFinishedPieces() async throws {
+        // 20 s of unbroken tone: no silence, so the planner returns one chunk
+        // and the service hard-cuts it into 8 s pieces.
+        let samples: [Float] = (0..<320_000).map { sin(Float($0) / 10) * 0.5 }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("qwen-cloud-hardcut-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try QwenCloudASRService.wavData(samples: samples, from: 0, to: 20, sampleRate: 16_000).write(to: url)
+        let reply = #"{"sentences":[{"begin_time":0,"end_time":1000,"text":"x"}]}"#
+        let client = RecordingHTTPClient(responses: [.init(data: Data(reply.utf8), statusCode: 200)])
+        var request = QwenCloudASRService.Request(
+            wavURL: url, model: "qwen-audio-4-asr", language: "ja", terms: "",
+            credentials: QwenCloudCredentials(apiKey: "sk-test", endpoint: "ws-1"),
+            planning: ChunkPlanning(minSilence: 0.5, targetChunk: 5, maxChunk: 8, firstTarget: 5))
+        request.resumeThrough = 16
+        let segments = try await QwenCloudASRService(httpClient: client, sleep: { _ in }).transcribe(
+            request, onProgress: { _, _ in }, onSegments: { _ in }, onChunkComplete: { _ in })
+        #expect(await client.capturedRequests().count == 1)
+        #expect(segments.first?.start == 16)
     }
 
     @Test func badKeyFailsWithoutRetrying() async throws {

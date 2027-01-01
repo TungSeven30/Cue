@@ -18,7 +18,7 @@ struct EnvironmentDiagnosticsService: EnvironmentDiagnosing {
     /// via python3.
     static func isRequired(diagnosticID: String, selectedBackend: WhisperBackend) -> Bool {
         switch selectedBackend {
-        case .native, .auto:
+        case .native, .auto, .qwenCloud:
             return false
         case .mlxWhisper:
             return diagnosticID == "mlx-whisper"

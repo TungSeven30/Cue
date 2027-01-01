@@ -12,7 +12,7 @@ Transcription runs locally. Translation and summaries use only the cloud provide
 ## Features
 
 **Transcription (on-device)**
-- Backends: a built-in [whisper.cpp](https://github.com/ggml-org/whisper.cpp) engine (Metal-accelerated, nothing to install) is the default; optional extras are [mlx-whisper](https://github.com/ml-explore/mlx-examples) (fast on Apple Silicon), [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (most compatible), and Qwen3-ASR (best accuracy, especially for CJK content)
+- Backends: a built-in [whisper.cpp](https://github.com/ggml-org/whisper.cpp) engine (Metal-accelerated, nothing to install) is the default; optional extras are [mlx-whisper](https://github.com/ml-explore/mlx-examples) (fast on Apple Silicon), [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (most compatible), and Qwen3-ASR (best accuracy, especially for CJK content), plus an opt-in cloud backend, Qwen Audio 4 (Alibaba Cloud Model Studio `qwen-audio-4-asr`, needs a Model Studio key and workspace)
 - Friendly presets pair backend + model. Whisper quality presets tune preprocessing and decode controls; Qwen uses a dedicated movie profile that keeps clean audio untouched, preserves spoken repetition, and hides Whisper-only knobs
 - Qwen accepts optional names and vocabulary as context, processes silence-aligned audio chunks directly from memory, and records per-stage timing plus real-time factor in the job log
 - Automatic transcript cleanup: removes empty segments, collapses repeated text, merges tiny fragments, and repairs zero-length or overlong cues

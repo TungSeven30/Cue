@@ -44,12 +44,12 @@ struct ModelsSettingsPane: View {
                     }
                 }
                 SettingsPresetPicker(
-                    title: settings.whisperBackend == .qwen3ASR ? "Qwen model" : "Whisper model",
+                    title: settings.whisperBackend.readsQwenContext ? "Qwen model" : "Whisper model",
                     presets: AppSettingPresets.whisperModels(for: settings.whisperBackend),
                     selection: $settings.whisperModel
                 )
                 TextField(
-                    settings.whisperBackend == .qwen3ASR ? "Custom Qwen model" : "Custom Whisper model",
+                    settings.whisperBackend.readsQwenContext ? "Custom Qwen model" : "Custom Whisper model",
                     text: $settings.whisperModel
                 )
             } label: {

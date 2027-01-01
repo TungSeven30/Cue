@@ -110,7 +110,7 @@ struct TranscribeSettingsPane: View {
                     presets: AppSettingPresets.transcriptionLanguages,
                     selection: $settings.sourceLanguage
                 )
-                if settings.whisperBackend == .qwen3ASR {
+                if settings.whisperBackend.readsQwenContext {
                     TextField("Qwen names & terms", text: $settings.qwenContext)
                         .help("Space-separated character names, places, and unusual terms that Qwen should prefer")
                 }
@@ -166,7 +166,9 @@ private struct AdvancedDecodingRows: View {
         // Beam size: built-in engine and Faster Whisper. Best of and
         // temperature: MLX and Faster Whisper (the built-in engine always
         // beam-searches). No-speech: every Whisper.
-        if settings.whisperBackend != .qwen3ASR && settings.whisperBackend != .mlxWhisper {
+        if settings.whisperBackend != .qwen3ASR && settings.whisperBackend != .mlxWhisper
+            && settings.whisperBackend != .qwenCloud
+        {
             Stepper("Beam size: \(settings.beamSize)", value: $settings.beamSize, in: 1...10)
         }
         if settings.whisperBackend == .fasterWhisper || settings.whisperBackend == .auto {
@@ -175,7 +177,7 @@ private struct AdvancedDecodingRows: View {
         if settings.whisperBackend == .fasterWhisper || settings.whisperBackend == .mlxWhisper || settings.whisperBackend == .auto {
             SettingsSliderRow(title: "Temperature", value: $settings.temperature, range: 0...1, step: 0.05, format: "%.2f")
         }
-        if settings.whisperBackend != .qwen3ASR {
+        if settings.whisperBackend != .qwen3ASR && settings.whisperBackend != .qwenCloud {
             SettingsSliderRow(title: "No-speech threshold", value: $settings.noSpeechThreshold, range: 0...1, step: 0.05, format: "%.2f")
         }
     }
@@ -369,6 +371,17 @@ struct APIKeysSettingsPane: View {
             } footer: {
                 SettingsFootnote(
                     "Keys are stored in the macOS Keychain. Cue picks the provider, and so the key, from the model name: gpt-… uses OpenAI, claude-… Anthropic, gemini-… Google, openrouter/… OpenRouter, groq/… Groq, and cerebras/… Cerebras. A local/… model needs no key."
+                )
+            }
+
+            Section {
+                SecureField("Model Studio key", text: $settings.qwenCloudAPIKey, prompt: Text("Paste key"))
+                TextField("Workspace", text: $settings.qwenCloudEndpoint, prompt: Text("Workspace ID or endpoint URL"))
+            } header: {
+                SettingsSectionHeader("Qwen Audio 4 speech recognition (cloud)")
+            } footer: {
+                SettingsFootnote(
+                    "Used only when the transcription backend is Qwen Audio 4 (cloud), which sends the film's audio to Alibaba Cloud Model Studio. A bare workspace ID uses the Singapore region; paste the full endpoint for Beijing or Frankfurt."
                 )
             }
 

@@ -847,7 +847,7 @@ struct RunOptionsRow: View {
                 }
             }
 
-            if resolvedBackend == .qwen3ASR {
+            if resolvedBackend.readsQwenContext {
                 field(title: "Qwen names & terms") {
                     TextField(
                         "Character names, places, vocabulary",
@@ -884,9 +884,9 @@ struct RunOptionsRow: View {
                         .frame(width: 150)
                     }
 
-                    field(title: resolvedBackend == .qwen3ASR ? "Qwen model" : "Whisper model") {
+                    field(title: resolvedBackend.readsQwenContext ? "Qwen model" : "Whisper model") {
                         presetMenu(
-                            resolvedBackend == .qwen3ASR ? "Qwen model" : "Whisper model",
+                            resolvedBackend.readsQwenContext ? "Qwen model" : "Whisper model",
                             presets: AppSettingPresets.whisperModels(for: resolvedBackend),
                             selection: model.jobCardBinding(get: \.whisperModel) { overrides, value, _ in
                                 overrides.transcriptionPreset = .custom

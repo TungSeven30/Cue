@@ -3,6 +3,16 @@
 Notable changes per release. `script/release.sh <version>` requires a section
 here for the version being released and uses it as the GitHub release notes.
 
+## Unreleased
+
+- **Qwen Audio 4 speech recognition (cloud).** A new transcription backend,
+  **Qwen Audio 4 (cloud)**, sends the film's audio to Alibaba Cloud Model
+  Studio's `qwen-audio-4-asr` in silence-cut pieces of up to three minutes and
+  streams sentence-timed cues back, so translation can start while the rest is
+  still transcribing. **Qwen names & terms** become hotwords. Add a Model
+  Studio key and workspace in **Settings › API keys**. It is the only backend
+  that sends audio off the Mac; the local backends are unchanged.
+
 ## 2.9.1 — 2026-10-30
 
 - **Current cloud models in the model picker.** OpenAI: GPT-6 Astra, GPT-6.1

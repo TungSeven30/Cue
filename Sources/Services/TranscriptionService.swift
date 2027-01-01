@@ -56,9 +56,17 @@ enum TranscriptionServiceError: LocalizedError {
 
 struct TranscriptionService {
     private let workerPool: PythonWorkerPool
+    private let qwenCloudService: QwenCloudASRService
+    private let qwenCloudCredentials: @Sendable () -> QwenCloudCredentials
 
-    init(workerPool: PythonWorkerPool = .shared) {
+    init(
+        workerPool: PythonWorkerPool = .shared,
+        qwenCloudService: QwenCloudASRService = QwenCloudASRService(),
+        qwenCloudCredentials: @escaping @Sendable () -> QwenCloudCredentials = { QwenCloudCredentials.current() }
+    ) {
         self.workerPool = workerPool
+        self.qwenCloudService = qwenCloudService
+        self.qwenCloudCredentials = qwenCloudCredentials
     }
 
     /// Decides which engine runs a job. `.auto` resolves to the built-in
@@ -110,6 +118,18 @@ struct TranscriptionService {
             temperature: settings.temperature,
             noSpeechThreshold: settings.noSpeechThreshold
         )
+
+        if resolved.backend == .qwenCloud {
+            return try await transcribeWithQwenCloud(
+                videoURL: videoURL,
+                snapshot: snapshot,
+                resumeThrough: resumeThrough,
+                existingPartialSegments: existingPartialSegments,
+                progress: progress,
+                onSegments: onSegments,
+                onChunkComplete: onChunkComplete
+            )
+        }
 
         if resolved.backend == .native {
             return try await transcribeNatively(
@@ -227,38 +247,7 @@ struct TranscriptionService {
         onSegments: (@MainActor ([TranscriptionSegment]) -> Void)? = nil,
         onChunkComplete: (@MainActor (Double) -> Void)? = nil
     ) async throws -> TranscriptionResult {
-        let cachedWav = try AudioCache.cachedAudioURL(for: videoURL, preprocess: false)
-        let cachedWavSize = (try? FileManager.default.attributesOfItem(atPath: cachedWav.path)[.size] as? UInt64) ?? 0
-        if cachedWavSize > 0 {
-            progress(JobProgress(stage: .extractingAudio, detail: "Using cached extracted audio.", fraction: 0.12))
-        } else {
-            progress(JobProgress(stage: .extractingAudio, detail: "Extracting audio.", fraction: 0.08))
-            // The extractor throttles to 5% steps; mapped into the same
-            // 0.08–0.12 band the Python helper uses for extraction. A
-            // container AVFoundation cannot demux (MKV) falls back to ffmpeg
-            // when it is installed, instead of failing the job.
-            let route = try await AudioSourceExtractor.extract(from: videoURL, to: cachedWav) { fraction in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        progress(
-                            JobProgress(
-                                stage: .extractingAudio,
-                                detail: "Extracting audio.",
-                                fraction: 0.08 + fraction * 0.04
-                            ))
-                    }
-                }
-            }
-            if route == .ffmpeg {
-                progress(
-                    JobProgress(
-                        stage: .extractingAudio,
-                        detail: "Extracted audio with ffmpeg (macOS could not read this container).",
-                        fraction: 0.12
-                    ))
-            }
-            AudioCache.prune(directory: AudioCache.directory, keeping: cachedWav)
-        }
+        let cachedWav = try await Self.preparePlainWav(videoURL: videoURL, progress: progress)
 
         // whisper_full's abort callback fires on whisper's worker threads,
         // which have no current Task; cancellation travels through this
@@ -336,6 +325,111 @@ struct TranscriptionService {
         } onCancel: {
             cancelFlag.withLock { $0 = true }
         }
+    }
+
+    /// Plain (no "Clean audio") 16 kHz mono extraction into the shared cache,
+    /// used by the in-process engines: the built-in whisper.cpp path and the
+    /// Qwen cloud path.
+    @MainActor
+    private static func preparePlainWav(
+        videoURL: URL,
+        progress: @escaping @MainActor (JobProgress) -> Void
+    ) async throws -> URL {
+        let cachedWav = try AudioCache.cachedAudioURL(for: videoURL, preprocess: false)
+        let cachedWavSize = (try? FileManager.default.attributesOfItem(atPath: cachedWav.path)[.size] as? UInt64) ?? 0
+        if cachedWavSize > 0 {
+            progress(JobProgress(stage: .extractingAudio, detail: "Using cached extracted audio.", fraction: 0.12))
+        } else {
+            progress(JobProgress(stage: .extractingAudio, detail: "Extracting audio.", fraction: 0.08))
+            // The extractor throttles to 5% steps; mapped into the same
+            // 0.08–0.12 band the Python helper uses for extraction. A
+            // container AVFoundation cannot demux (MKV) falls back to ffmpeg
+            // when it is installed, instead of failing the job.
+            let route = try await AudioSourceExtractor.extract(from: videoURL, to: cachedWav) { fraction in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        progress(
+                            JobProgress(
+                                stage: .extractingAudio,
+                                detail: "Extracting audio.",
+                                fraction: 0.08 + fraction * 0.04
+                            ))
+                    }
+                }
+            }
+            if route == .ffmpeg {
+                progress(
+                    JobProgress(
+                        stage: .extractingAudio,
+                        detail: "Extracted audio with ffmpeg (macOS could not read this container).",
+                        fraction: 0.12
+                    ))
+            }
+            AudioCache.prune(directory: AudioCache.directory, keeping: cachedWav)
+        }
+        return cachedWav
+    }
+
+    /// Qwen Audio 4 in Alibaba Cloud Model Studio: native extraction, then
+    /// silence-cut pieces sent one request at a time. Credentials are read
+    /// fresh for this run and never touch the job.
+    @MainActor
+    private func transcribeWithQwenCloud(
+        videoURL: URL,
+        snapshot: TranscriptionSettingsSnapshot,
+        resumeThrough: Double,
+        existingPartialSegments: [TranscriptionSegment],
+        progress: @escaping @MainActor (JobProgress) -> Void,
+        onSegments: (@MainActor ([TranscriptionSegment]) -> Void)?,
+        onChunkComplete: (@MainActor (Double) -> Void)?
+    ) async throws -> TranscriptionResult {
+        let credentials = qwenCloudCredentials()
+        // Fail before extracting audio when the run cannot possibly succeed.
+        guard !credentials.apiKey.isEmpty else { throw QwenCloudASRError.missingAPIKey }
+        guard credentials.generationURL != nil else { throw QwenCloudASRError.missingEndpoint }
+        let cachedWav = try await Self.preparePlainWav(videoURL: videoURL, progress: progress)
+        try Task.checkCancellation()
+        progress(JobProgress(stage: .transcribing, detail: "Sending audio to Qwen Audio 4 (cloud).", fraction: 0.2))
+        let model = snapshot.whisperModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let request = QwenCloudASRService.Request(
+            wavURL: cachedWav,
+            model: model.isEmpty ? QwenCloudASRService.defaultModel : model,
+            language: snapshot.sourceLanguage,
+            terms: snapshot.qwenContext,
+            credentials: credentials,
+            resumeThrough: resumeThrough,
+            startingSegmentID: existingPartialSegments.map(\.id).max().map { $0 + 1 } ?? 1
+        )
+        let segments = try await qwenCloudService.transcribe(
+            request,
+            onProgress: { fraction, detail in
+                let clamped = max(0, min(1, fraction))
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        progress(JobProgress(stage: .transcribing, detail: detail, fraction: 0.2 + clamped * 0.72))
+                    }
+                }
+            },
+            onSegments: { batch in
+                let cleaned = TranscriptionPostProcessor.cleanWindow(batch, settings: snapshot)
+                guard !cleaned.isEmpty else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { onSegments?(cleaned) }
+                }
+            },
+            onChunkComplete: { chunkEnd in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { onChunkComplete?(chunkEnd) }
+                }
+            }
+        )
+        try Task.checkCancellation()
+        let cleaned = TranscriptionPostProcessor.cleanResumed(
+            partials: existingPartialSegments,
+            newlyCollected: segments,
+            settings: snapshot
+        )
+        return TranscriptionResult(backend: WhisperBackend.qwenCloud.rawValue, segments: cleaned)
     }
 
 }

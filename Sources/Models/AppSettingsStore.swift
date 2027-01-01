@@ -20,6 +20,9 @@ enum WhisperBackend: String, CaseIterable, Identifiable, Codable, Hashable {
     case fasterWhisper = "faster-whisper"
     case qwen3ASR = "qwen3-asr"
     case native = "whisper-cpp"
+    /// Alibaba Cloud Model Studio's qwen-audio-4-asr. The only backend that
+    /// sends audio off the Mac.
+    case qwenCloud = "qwen-audio-cloud"
 
     var id: String { rawValue }
 
@@ -35,7 +38,15 @@ enum WhisperBackend: String, CaseIterable, Identifiable, Codable, Hashable {
             return "Qwen3 ASR"
         case .native:
             return "Built-in (whisper.cpp)"
+        case .qwenCloud:
+            return "Qwen Audio 4 (cloud)"
         }
+    }
+
+    /// Backends that read the "names & terms" field: the local Qwen3 model
+    /// as a context prompt, the cloud model as hotwords.
+    var readsQwenContext: Bool {
+        self == .qwen3ASR || self == .qwenCloud
     }
 }
 
@@ -289,6 +300,10 @@ enum AppSettingPresets {
             return ModelDownloader.models.map { model in
                 SettingsPreset(label: nativeModelLabel(for: model), value: model)
             }
+        case .qwenCloud:
+            return [
+                SettingsPreset(label: "Qwen Audio 4 ASR (cloud)", value: QwenCloudASRService.defaultModel)
+            ]
         }
     }
 
@@ -420,6 +435,12 @@ final class AppSettingsStore: ObservableObject {
     @Published var openRouterAPIKey: String { didSet { save() } }
     @Published var groqAPIKey: String { didSet { save() } }
     @Published var cerebrasAPIKey: String { didSet { save() } }
+    /// Alibaba Cloud Model Studio key for the Qwen Audio 4 cloud backend.
+    @Published var qwenCloudAPIKey: String { didSet { save() } }
+    /// Model Studio workspace endpoint (a workspace ID, host, or full URL).
+    /// Not a secret, so it lives in user defaults under the key
+    /// `QwenCloudCredentials` reads at run time.
+    @Published var qwenCloudEndpoint: String { didSet { save() } }
     @Published var secretPersistenceError: String? = nil
     /// Base URL of the OpenAI-compatible server used by `local/` models.
     @Published var localTranslationEndpoint: String { didSet { save() } }
@@ -644,6 +665,10 @@ final class AppSettingsStore: ObservableObject {
         let resolvedCerebrasKey = readSecret(Self.cerebrasKeyAccount) ?? ""
         cerebrasAPIKey = resolvedCerebrasKey
         persistedCerebrasKey = resolvedCerebrasKey
+        let resolvedQwenCloudKey = readSecret(QwenCloudCredentials.apiKeyAccount) ?? ""
+        qwenCloudAPIKey = resolvedQwenCloudKey
+        persistedQwenCloudKey = resolvedQwenCloudKey
+        qwenCloudEndpoint = defaults.string(forKey: QwenCloudCredentials.endpointDefaultsKey) ?? ""
 
         normalizeModelForSelectedBackend()
         normalizeQualityPresetForSelectedBackend()
@@ -660,6 +685,7 @@ final class AppSettingsStore: ObservableObject {
     private var persistedOpenRouterKey = ""
     private var persistedGroqKey = ""
     private var persistedCerebrasKey = ""
+    private var persistedQwenCloudKey = ""
 
     var currentTranslationProvider: TranslationProvider {
         TranslationProvider.infer(from: openAIModel)
@@ -807,6 +833,14 @@ final class AppSettingsStore: ObservableObject {
                 secretPersistenceError = "The Groq API key could not be saved to Keychain. Cue will retry; the key may be lost if the app quits first."
             }
         }
+        defaults.set(qwenCloudEndpoint, forKey: QwenCloudCredentials.endpointDefaultsKey)
+        if qwenCloudAPIKey != persistedQwenCloudKey {
+            if writeSecret(qwenCloudAPIKey, QwenCloudCredentials.apiKeyAccount) {
+                persistedQwenCloudKey = qwenCloudAPIKey
+            } else {
+                secretPersistenceError = "The Qwen Cloud API key could not be saved to Keychain. Cue will retry; the key may be lost if the app quits first."
+            }
+        }
         if cerebrasAPIKey != persistedCerebrasKey {
             if writeSecret(cerebrasAPIKey, Self.cerebrasKeyAccount) {
                 persistedCerebrasKey = cerebrasAPIKey
@@ -851,6 +885,10 @@ final class AppSettingsStore: ObservableObject {
             return trimmedModel.hasPrefix("ggml-")
                 ? nil
                 : "The built-in engine needs a GGML model such as \(ModelDownloader.defaultModel)."
+        case .qwenCloud:
+            return trimmedModel.hasPrefix("qwen-audio")
+                ? nil
+                : "Qwen Audio (cloud) needs a Model Studio model such as \(QwenCloudASRService.defaultModel)."
         case .auto:
             return nil
         }
@@ -892,6 +930,11 @@ final class AppSettingsStore: ObservableObject {
         case .native:
             if force || !trimmedModel.hasPrefix("ggml-") {
                 return ModelDownloader.defaultModel
+            }
+            return trimmedModel
+        case .qwenCloud:
+            if force || !trimmedModel.hasPrefix("qwen-audio") {
+                return QwenCloudASRService.defaultModel
             }
             return trimmedModel
         }

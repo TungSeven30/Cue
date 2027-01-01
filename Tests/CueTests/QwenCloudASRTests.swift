@@ -253,7 +253,7 @@ import Testing
 
     // MARK: Settings
 
-    @Test func cloudBackendPairsWithItsModel() {
+    @MainActor @Test func cloudBackendPairsWithItsModel() {
         #expect(WhisperBackend(rawValue: "qwen-audio-cloud") == .qwenCloud)
         #expect(WhisperBackend.qwenCloud.readsQwenContext)
         #expect(!WhisperBackend.native.readsQwenContext)

@@ -327,7 +327,6 @@ struct TranscriptionService {
         }
     }
 
-
     /// Plain (no "Clean audio") 16 kHz mono extraction into the shared cache,
     /// used by the in-process engines: the built-in whisper.cpp path and the
     /// Qwen cloud path.

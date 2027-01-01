@@ -486,7 +486,7 @@ extension JobSettingsSnapshot {
             processingVersion: transcriptionProcessingVersion,
             qwenProcessingVersion: whisperBackend == .qwen3ASR ? qwenProcessingVersion : 0,
             sourceLanguage: sourceLanguage,
-            qwenContext: whisperBackend == .qwen3ASR ? qwenContext : "",
+            qwenContext: whisperBackend.readsQwenContext ? qwenContext : "",
             whisperModel: whisperModel,
             whisperBackend: whisperBackend,
             preprocessAudio: preprocessAudio,
